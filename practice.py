@@ -33,13 +33,24 @@ def speaker(t):
     return x, y
 
 
+EDGE = np.array([(-2.6, 0.8), (2.6, 0.8), (4.4, 3.0), (4.4, 4.0), (1.2, 5.2), (-3.6, 5.2), (-4.4, 3.0)])
+
+
+def walker(t):
+    """Someone who walks along the edge of a stage that isn't a rectangle."""
+    ring = np.concatenate((EDGE, EDGE[:1]))
+    long = np.concatenate(([0.0], np.cumsum(np.hypot(*np.diff(ring, axis=0).T))))
+    at = min(1.2 * t, long[-1] + 0.5) % long[-1]
+    return tuple(float(np.interp(at, long, ring[:, k])) for k in (0, 1))
+
+
 def helper(t):
     """Someone who crosses behind the speaker now and then, or None."""
     t = (t + 20) % 60
     return (-4.8 + 9.6 * (t - 30) / 9, 5.0) if 30 < t < 39 else None
 
 
-def turn(began, people=True, rng=np.random.default_rng(0)):
+def turn(began, people=True, rng=np.random.default_rng(0), who=(speaker, helper)):
     """What the lidar sees in one turn that starts at this time: [(angle, mm), ...]."""
     a = np.arange(0, 360, 0.72) + rng.uniform(0, 0.72)
     t = np.radians(a)
@@ -53,7 +64,7 @@ def turn(began, people=True, rng=np.random.default_rng(0)):
         ok = (r > 0) & (k >= 0) & (k <= 1)
         far = np.where(ok & (r < far), r, far)
     if people:
-        for where in (speaker, helper):
+        for where in who:
             a0, a1 = where(began), where(began + 0.1)
             if not a0 or not a1:
                 continue
@@ -76,9 +87,12 @@ def turn(began, people=True, rng=np.random.default_rng(0)):
 
 class PracticeLidar(_Source):
     port = "practice"
+    walk = None                      # when the walk along the edge began
     empty = False                    # the stage is cleared while it's being learned
 
     def _run(self):
         self.info, self.status, self.began = "Practice stage", "scanning", time.monotonic()
         while not self._stop.wait(0.1):
-            self._publish(turn((self._turn_start or time.monotonic()) - self.began, not self.empty))
+            start, walk = self._turn_start or time.monotonic(), self.walk
+            self._publish(turn(start - self.began, not self.empty) if walk is None
+                          else turn(max(0, start - walk), who=(walker,)))

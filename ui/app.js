@@ -82,7 +82,7 @@ let spotsShown = "";
 const sum = (id, text, warn) => { $(id).textContent = text; $(id).classList.toggle("warn", !!warn); };
 function show() {
   const l = s.lidar, on = l?.status === "scanning", c = s.camera, target = s.people.find(p => p.target), out = s.sharing, lined = s.spots.length > 2 && s.error !== null;
-  steps([on, s.learned && !s.learning, c.on && c.measuring === null, lined], s.following);
+  steps([on, s.learned && !s.learning && !s.walk && s.shape !== "walk", c.on && c.measuring === null, lined], s.following);
   $("locked").hidden = !s.following; if (s.following && editing) $("edit").click();
 
   sum("lidarSum", !l ? "" : on ? (l.remote ? `On ${l.remote}` : l.practice ? "Practice" : "Connected") : l.status === "connecting" ? "Connecting…" : "Not answering", l && !on && l.status !== "connecting");
@@ -94,7 +94,7 @@ function show() {
   for (const id of ["stageStep", "cameraStep", "lineStep", "shotStep", "go"]) $(id).hidden = !!out;
   if (out) { $("lidarStep").querySelector(".body").hidden = false; $("lidarStep").querySelector(".head").ariaExpanded = true; }
 
-  sum("stageSum", s.learning ? "Learning" : s.learned ? "Learned" : "");
+  sum("stageSum", s.learning ? "Learning" : s.walk ? "Walking" : s.learned && s.shape === "walk" ? "Walk the edge" : s.learned ? "Learned" : "");
   $("learn").disabled = !on || !!s.learning; $("learn").classList.toggle("again", s.learned && !s.learning); $("learn").textContent = s.learning ? (s.learning.in ? `Step off the stage, ${s.learning.in}…` : `Learning, ${Math.round(s.learning.part * 100)}%`) : s.learned ? "Learn the empty stage again" : "Learn the empty stage";
   $("learnHelp").textContent = s.learned ? "Learn it again whenever the lidar or something on the stage has been moved." : "Clear the stage first. Lecterns, monitors and drums stay where they are.";
 
@@ -113,7 +113,7 @@ function show() {
   $("unmark").hidden = s.spots.length < 2;
   if (Date.now() > feelUntil && !document.activeElement.matches("input[type=range]:active")) { FEEL.forEach((id, k) => $(id).value = s.feel[k]); labels(); }
 
-  const missing = !on ? (s.following ? "No lidar. Holding the shot." : l ? "Waiting for the lidar" : "Connect the lidar to begin") : s.learning ? (s.learning.in ? "Everyone off the stage, please" : "Learning the empty stage") : !s.learned ? "Next, learn the empty stage" : !c.on ? "Next, connect the camera" : c.measuring !== null ? "Sensing the camera's speeds" : !lined ? "Next, line up the camera" : "";
+  const missing = !on ? (s.following ? "No lidar. Holding the shot." : l ? "Waiting for the lidar" : "Connect the lidar to begin") : s.learning ? (s.learning.in ? "Everyone off the stage, please" : "Learning the empty stage") : !s.learned ? "Next, learn the empty stage" : s.walk ? (s.walk.closed ? "All the way around. Use this outline?" : s.walk.path.length ? "Drawing the outline" : "Waiting for someone to walk the edge") : s.shape === "walk" ? "Next, walk the edge of the stage" : !c.on ? "Next, connect the camera" : c.measuring !== null ? "Sensing the camera's speeds" : !lined ? "Next, line up the camera" : "";
   const gone = !target || s.lost;
   $("status").textContent = out ? (!on ? "The lidar isn't answering. Trying again…" : out.to.length ? `Sending to ${out.to.join(" and ")}` : "Ready to send. Waiting for the other computer.") : missing || (s.following ? (gone ? "Lost them. Holding the shot." : target.hidden ? "They're hidden. Holding on." : "Following") : target ? "Ready. The camera is holding." : s.people.length ? "Ready. Click the person to follow." : "Ready. Nobody is on stage.");
   $("go").disabled = !!missing && !s.following; $("go").classList.toggle("on", s.following); $("goText").textContent = s.following ? "Hold" : "Follow";
@@ -137,6 +137,36 @@ function about() {
   if (a.leaving && !left) { left = true; setTimeout(() => window.close(), 300); }
 }
 
+/* ---- where the lidar stands: draws the stage around it ---- */
+const UNIT = feet ? 0.3048 : 1, box = z => { const xs = z.map(p => p[0]), ys = z.map(p => p[1]); return [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)]; };
+const typed = id => { const v = parseFloat($(id).value.replace(",", ".")) * UNIT; return v >= 1.5 && v <= 40 ? v : null; };
+let placeNow = "", placeUntil = 0;                        // just chosen: wait for the app to catch up
+const markPlace = () => document.querySelectorAll("[data-place]").forEach(b => b.ariaPressed = b.dataset.place === placeNow);
+function setPlace(where) {
+  const w = typed("wide"), d = typed("deep"), gap = 0.15; if (!w || !d) return showPlace(true); placeNow = where; placeUntil = Date.now() + 700; markPlace(); setTimeout(showPlace, 720);
+  const [x0, x1, y0, y1] = where === "left" ? [gap, w + gap, -d / 2, d / 2] : where === "right" ? [-w - gap, -gap, -d / 2, d / 2] : [-w / 2, w / 2, gap, d + gap];
+  ask("/areas", { zone: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], ignore: s.ignore });
+}
+$("isOwn").onclick = () => { if (s.shape === "box") ask("/shape"); };
+$("isBox").onclick = () => { showPlace(true); if (s.shape !== "box") setPlace(placeNow); };
+$("walk").onclick = () => ask("/walk", { do: s.walk ? "use" : "start" }); $("walkStop").onclick = () => ask("/walk", { do: "stop" });
+document.querySelectorAll("[data-place]").forEach(b => b.onclick = () => setPlace(b.dataset.place));
+for (const id of ["wide", "deep"]) { $(id).onchange = () => setPlace(placeNow); $(id).onkeydown = e => { if (e.key === "Enter") $(id).blur(); }; }
+function showPlace(force) {
+  const [x0, x1, y0, y1] = box(s.zone), w = x1 - x0, middle = (x0 + x1) / 2, far = Math.max(...s.zone.map(p => Math.hypot(...p)));
+  const own = s.shape !== "box", can = s.learned && !s.learning;
+  $("place").hidden = editing || !!s.walk; $("isBox").ariaPressed = !own; $("isOwn").ariaPressed = own; $("boxed").hidden = own || !!s.lidar?.practice;
+  $("walking").hidden = !own || !can || editing; $("walkStop").hidden = !s.walk;
+  $("learnHelp").hidden = !!s.walk || own && can; $("learn").hidden = $("edit").hidden = !!s.walk;
+  $("walk").classList.toggle("main", !!s.walk?.closed || !s.walk && s.shape === "walk"); $("walk").textContent = s.walk ? (s.walk.closed ? "Use this outline" : "Close with a straight line") : s.shape === "own" ? "Walk the edge again" : "Walk the edge"; $("walk").disabled = !!s.walk && s.walk.path.length < 12;
+  $("walkHelp").textContent = s.walk ? "One person walks along the edge, about a foot inside it, all the way around. On a wide stage, only walk around the part the speaker uses. If the wrong person is picked, click the right one." : s.shape === "own" ? "" : "Someone walks along the edge once, and the lidar draws the outline. Everyone else stays off the stage.";
+  if (Date.now() < placeUntil && !force) return;
+  placeNow = middle > w / 4 ? "left" : middle < -w / 4 ? "right" : "front";
+  markPlace();
+  for (const [id, v] of [["wide", w], ["deep", y1 - y0]]) if (force || document.activeElement !== $(id)) $(id).value = `${+(v / UNIT).toFixed(1)} ${feet ? "ft" : "m"}`;
+  $("placeHelp").textContent = far > 11 ? `The far corner is ${long(far)} from the lidar, about as far as it sees. That's fine if the speaker stays nearer, within about ${feet ? "30 ft" : "9 m"}.` : placeNow === "front" ? "" : "The lidar is halfway up the side. If yours isn't, drag the corners with Edit areas.";
+  }
+
 /* How far the speaker is from the middle of the shot, as the camera sees it. */
 let shown = 0, wordsAt = 0;
 function meter() {
@@ -155,7 +185,7 @@ function fit() {
   if (view.width !== Math.round(r.width * d) || view.height !== Math.round(r.height * d)) { view.width = r.width * d; view.height = r.height * d; }
   g.setTransform(d, 0, 0, d, 0, 0);
   if (drag) return r;                                    // hold still while something is dragged
-  const all = [...(areas || s).zone, [0, -0.6], ...(areas || s).ignore.flat()], xs = all.map(p => p[0]), ys = all.map(p => p[1]);
+  const all = [...(areas || s).zone, [0, -0.6], ...(areas || s).ignore.flat(), ...(s.walk?.path || [])], xs = all.map(p => p[0]), ys = all.map(p => p[1]);
   const x0 = Math.min(...xs) - 0.8, x1 = Math.max(...xs) + 0.8, y0 = Math.min(...ys) - 0.5, y1 = Math.max(...ys) + 0.8;
   const k = Math.min(r.width / (x1 - x0), r.height / (y1 - y0)); scale = scale + (k - scale) * 0.3; if (Math.abs(k - scale) < 0.2) scale = k;
   ox = r.width / 2 - (x0 + x1) / 2 * scale; oy = r.height / 2 + (y0 + y1) / 2 * scale; return r;
@@ -183,6 +213,7 @@ function draw() {
   }
   // What the lidar sees.
   g.fillStyle = "#5d6872"; for (const [x, y] of s.dots) { const [u, v] = px(x, y); g.fillRect(u - 1, v - 1, 2, 2); }
+  if (s.walk?.path.length) { g.beginPath(); s.walk.path.forEach((p, i) => i ? g.lineTo(...px(...p)) : g.moveTo(...px(...p))); g.strokeStyle = s.walk.closed ? "rgb(70,212,138)" : "#eceff1"; g.lineWidth = 3; g.lineJoin = g.lineCap = "round"; g.stroke(); }
   s.spots.forEach(([x, y], k) => { const [u, v] = px(x, y); g.fillStyle = "#2f363d"; g.beginPath(); g.arc(u, v, 10, 0, 7); g.fill(); write(k + 1, u, v + 4, "#b4bcc3"); });
   if (s.shot?.spot) { const [u, v] = px(...s.shot.spot); g.strokeStyle = `rgba(${tone},.6)`; g.lineWidth = 1.5; g.setLineDash([3, 5]); g.beginPath(); g.arc(u, v, Math.max(s.feel[0], 0.08) * scale + 12, 0, 7); g.stroke(); g.setLineDash([]); }
   const now = new Map();
@@ -198,7 +229,7 @@ function draw() {
   smooth = now; meter();
   g.fillStyle = "#fff"; for (const [x, y] of s.found) { const [u, v] = px(x, y); g.fillRect(u - 1, v - 1, 2, 2); }
   const [u, v] = px(0, 0); g.fillStyle = s.lidar?.status === "scanning" ? "#eceff1" : "#59636d"; g.beginPath(); g.arc(u, v, 8, 0, 7); g.fill(); g.fillStyle = "#0d0f11"; g.beginPath(); g.moveTo(u, v - 5); g.lineTo(u + 3.5, v + 3); g.lineTo(u - 3.5, v + 3); g.fill();
-  write("Lidar", u + 14, v + 4, "#9aa3ab", "left"); write("Audience", r.width / 2, r.height - 14, "#7f8890");
+  { const [x0, x1] = box(a.zone), left = x0 > -0.3 && x1 > 0; write("Lidar", u + (left ? -14 : 14), v + 4, "#9aa3ab", left ? "right" : "left"); } write("Audience", r.width / 2, r.height - 14, "#7f8890");
   if (editing) for (const c of [a.zone, ...a.ignore]) for (const p of c) { g.fillStyle = "#eceff1"; const [m, n] = px(...p); g.beginPath(); g.arc(m, n, 6, 0, 7); g.fill(); }
 }
 
@@ -230,5 +261,5 @@ view.ondblclick = e => {
 
 navigator.locks?.request("stage-follow", () => new Promise(() => {}));      // a page with a lock isn't put to sleep
 const events = new EventSource(`/events?k=${key}`);
-events.onmessage = e => { const first = !s; s = JSON.parse(e.data); show(); about(); if (first) { draw(); ports(); } };
+events.onmessage = e => { const first = !s; s = JSON.parse(e.data); show(); about(); showPlace(); if (first) { draw(); ports(); } };
 events.onerror = () => { if (left) { $("status").textContent = "The new version opens in its own window. You can close this one."; return; } $("status").textContent = "Stage Follow has stopped. Open it again."; document.body.dataset.state = "alarm"; };

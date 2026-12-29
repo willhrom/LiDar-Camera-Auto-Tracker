@@ -17,7 +17,7 @@ import tracker
 
 FT = 0.3048
 CAMERA = (1.0, -60 * FT, 2.2)            # x, y, and height over what it frames
-LIDAR = (-4.6, -0.2)                     # the front corner, as the audience sees it on the left
+LIDAR = (-4.9, 3.05)                     # halfway up the side, on the audience's left
 ZONE = [(-4.5, 0.1), (4.5, 0.1), (4.5, 6.0), (-4.5, 6.0)]
 FRAME = 4 * FT                           # how wide the shot is where the speaker stands
 LECTERN = [((-1.9, 1.4), (-1.3, 1.4)), ((-1.3, 1.4), (-1.3, 1.8)), ((-1.3, 1.8), (-1.9, 1.8)),

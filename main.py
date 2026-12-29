@@ -21,7 +21,7 @@ import share
 import stage
 import updates
 
-VERSION = "1.5"
+VERSION = "1.7"
 UI = os.path.join(getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__))), "ui")
 KINDS = {"html": "text/html", "js": "text/javascript", "css": "text/css"}
 
@@ -134,7 +134,7 @@ class Handler(BaseHTTPRequestHandler):
         jobs = {"/connect": lambda port: s.connect(port), "/disconnect": s.disconnect, "/share": s.share,
                 "/learn": s.learn, "/camera": s.connect_camera, "/measure": s.measure,
                 "/move": s.move, "/mark": s.mark, "/unmark": s.unmark, "/start": s.start,
-                "/hold": s.hold, "/feel": s.feel, "/areas": s.areas, "/person": s.follow_person, "/look": self.server.updater.look, "/update": self.update}
+                "/hold": s.hold, "/feel": s.feel, "/areas": s.areas, "/shape": s.shape, "/walk": s.walk, "/person": s.follow_person, "/look": self.server.updater.look, "/update": self.update}
         job = jobs.get(self.where)
         try:
             args = json.loads(self.rfile.read(size) or b"{}")

@@ -49,13 +49,15 @@ summary { color: var(--soft); font-size: 13px; padding: 2px 0; } summary:hover {
 #pad button:nth-child(1) { grid-area: 1 / 2; } #pad button:nth-child(2) { grid-area: 2 / 1; } #pad button:nth-child(3) { grid-area: 2 / 3; } #pad button:nth-child(4) { grid-area: 3 / 2; }
 #pad svg { width: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 #padSpeed { grid-area: 1 / 4 / 4 / 5; margin-left: 14px; display: grid; align-content: center; gap: 4px; color: var(--soft); font-size: 13px; }
+.choice.two { grid-template-columns: 1fr 1fr; } #boxed { display: grid; gap: 10px; }
+#placeLabel, #size label { font-size: 13px; color: var(--soft); } #size { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; } #size input { margin-top: 4px; }
 #spots { list-style: none; margin: 0; padding: 0; } #spots li { display: flex; justify-content: space-between; align-items: center; padding: 1px 0; }
 #spots button { padding: 4px 0 4px 12px; background: none; color: var(--soft); font-size: 13px; } #spots button:hover { color: var(--text); }
 
 #shotStep { padding: 18px 20px 28px; display: grid; gap: 12px; }
-#presets { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; padding: 2px; border-radius: 9px; background: var(--house); }
-#presets button { padding: 7px 0; border-radius: 7px; background: none; color: var(--soft); } #presets button:hover { color: var(--text); }
-#presets button[aria-pressed=true] { background: var(--over); color: var(--text); font-weight: 600; }
+.choice { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; padding: 2px; border-radius: 9px; background: var(--house); }
+.choice button { padding: 7px 0; border-radius: 7px; background: none; color: var(--soft); } .choice button:hover:not(:disabled) { background: none; color: var(--text); }
+.choice button[aria-pressed=true], .choice button[aria-pressed=true]:hover:not(:disabled) { background: var(--over); color: var(--text); font-weight: 600; }
 #shotStep details label { display: grid; grid-template-columns: 1fr auto; margin: 14px 0; font-size: 13px; } output { color: var(--soft); }
 #shotStep details input { grid-column: 1 / -1; margin: 6px 0 0; }
 

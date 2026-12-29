@@ -12,6 +12,7 @@ import numpy as np
 import aim
 import camera
 import lidar
+import outline
 import practice
 import share
 import tracker
@@ -40,6 +41,9 @@ class Stage:
         self.lidar = None
         self.tracker = tracker.Tracker()
         self.tracker.zone = [list(c) for c in START]
+        self.shaped = "box"                  # "walk": its edge still has to be walked. "own": it was, or was drawn
+        self.walked = None                   # places along the edge, while somebody walks it
+        self.walker, self.closed = None, False
         self.learning = None                 # turns of the empty stage
         self.learn_from = 0.0
         self.turn, self.dots = [], np.empty((0, 2))
@@ -80,6 +84,7 @@ class Stage:
                 s = json.load(f)
             t = self.tracker
             t.zone, t.ignore = s["zone"], s["ignore"]
+            self.shaped = s.get("shaped", "box")
             if s.get("empty"):
                 t.background = tracker.Background([math.inf if v is None else v for v in s["empty"]])
             self.spots = [tuple(p) for p in s["spots"]]
@@ -102,6 +107,7 @@ class Stage:
             s = {"zone": t.zone, "ignore": t.ignore, "spots": self.spots, "host": self.host,
                  "login": self.login, "speeds": self.speeds.save(), "feel": [o.slack, o.ease, o.lead],
                  "aim": self.aim and self.aim.save(), "source": self.source, "sharing": self.sharing,
+                 "shaped": self.shaped,
                  "empty": t.background and [None if math.isinf(v) else round(v, 3)
                                             for v in t.background.far.tolist()]}
         try:
@@ -135,9 +141,11 @@ class Stage:
         return source
 
     def connect(self, port):
-        source = self._open(str(port))
+        source, before = self._open(str(port)), self.pretend
         self.disconnect()
         with self.lock:
+            if before != (port == PRACTICE):         # practice and the real setup never mix
+                self._change_stage(port == PRACTICE)
             self.lidar, self.source = source, str(port)
             self.tracker.people, self.tracker.target = [], None
         source.start()
@@ -145,7 +153,19 @@ class Stage:
         if port != PRACTICE:
             self.save()
 
+    def _change_stage(self, to_practice):
+        t, o = self.tracker, self.operator
+        t.zone, t.ignore, t.background = [list(c) for c in START], [], None
+        self.spots, self.aim, self.shaped = [], None, "box"
+        if not to_practice:
+            feel, sharing = (o.slack, o.ease, o.lead), self.sharing
+            if self.host == PRACTICE:
+                self.camera, self.host, self.at = None, "", None
+            self._load()
+            (o.slack, o.ease, o.lead), self.sharing = feel, sharing
+
     def disconnect(self):
+        self._end_walk()
         self.hold()
         self._stop_sharing()
         with self.lock:
@@ -211,6 +231,7 @@ class Stage:
         """Remember the empty stage. Starts in a few seconds, so that people can step off."""
         if not self.lidar or self.lidar.status != "scanning":
             raise UserError("Connect the lidar first.")
+        self._end_walk()
         self.hold()
         with self.lock:
             self.learning, self.learn_from = [], time.monotonic() + (1 if self.pretend else 5)
@@ -232,7 +253,8 @@ class Stage:
                     self.tracker.background = tracker.Background.learn(self.learning)
                     self.learning, self.moved = None, 0.0
                     self._empty(False)
-                    self.say("Empty stage learned. People show up as soon as they step on.")
+                    self.say("Empty stage learned. Now walk its edge." if self.shaped == "walk"
+                             else "Empty stage learned. People show up as soon as they step on.")
                     threading.Thread(target=self.save, daemon=True).start()
                 return
             self.dots = self.tracker.add(points, when)
@@ -241,6 +263,61 @@ class Stage:
             p = self.tracker.followed
             if p and p.when - p.last < 0.2:
                 self.trail.append((when, *p.spot))
+                if self.walked is not None and p.sure:
+                    self._step(p)
+
+    # ---- the outline ----
+
+    def shape(self):
+        """The stage isn't a rectangle, so its edge has to be walked."""
+        self.hold()
+        self.shaped = "walk"
+        self.save()
+
+    def walk(self, do):
+        """Start following somebody along the edge, use that as the outline, or forget it."""
+        if do == "start":
+            if not self.lidar or self.lidar.status != "scanning":
+                raise UserError("Connect the lidar first.")
+            if self.learning is not None or self.tracker.background is None:
+                raise UserError("Learn the empty stage first.")
+            self.hold()
+            with self.lock:
+                t = self.tracker
+                t.everywhere, t.people, t.target = True, [], None
+                self.walked, self.walker, self.closed = [], None, False
+            if isinstance(self.lidar, practice.PracticeLidar):
+                self.lidar.walk = time.monotonic()
+            self.say("")
+        elif do == "use":
+            with self.lock:
+                corners = outline.shape(self.walked or [])
+                if corners is None:
+                    raise UserError("That isn't a way around the stage yet. Keep walking along the edge.")
+                self.tracker.zone, self.shaped = corners, "own"
+            self._end_walk()
+            self.say("The outline is saved. Fix details with Edit areas.")
+            self.save()
+        else:
+            self._end_walk()
+
+    def _step(self, p):
+        if p.number != self.walker:                  # somebody else was clicked, or they were lost
+            near = self.walked and math.dist(self.walked[-1], p.spot) < 2.5
+            self.walked, self.walker = self.walked if near else [], p.number
+        if not self.walked or math.dist(self.walked[-1], p.spot) > 0.12:
+            self.walked.append([float(v) for v in p.spot])
+            del self.walked[:-2000]
+            if len(self.walked) % 5 == 0:
+                self.closed = outline.lap(outline.thin(self.walked, 0.25))[1]
+
+    def _end_walk(self):
+        with self.lock:
+            if self.walked is not None:
+                self.walked, self.tracker.everywhere = None, False
+                self.tracker.people, self.tracker.target = [], None
+            if isinstance(self.lidar, practice.PracticeLidar):
+                self.lidar.walk = None
 
     # ---- the camera ----
 
@@ -355,6 +432,8 @@ class Stage:
             raise UserError("Connect the lidar first.")
         if self.tracker.background is None:
             raise UserError("Learn the empty stage first.")
+        if self.walked is not None:
+            raise UserError("Finish walking the edge first.")
         if not self.camera:
             raise UserError("Connect the camera first.")
         if not self.aim:
@@ -454,6 +533,8 @@ class Stage:
             return c
         with self.lock:
             self.tracker.zone, self.tracker.ignore = clean(zone), [clean(a) for a in ignore[:20]]
+            xs, ys = ({round(p[k], 3) for p in self.tracker.zone} for k in (0, 1))
+            self.shaped = "box" if len(self.tracker.zone) == 4 and len(xs) == len(ys) == 2 else "own"
         self.save()
 
     def follow_person(self, number):
@@ -485,6 +566,8 @@ class Stage:
                            for p in t.people if p.sure],
                 "lost": lost, "learned": t.background is not None, "learning": wait,
                 "moved": self.moved > 0.25, "zone": t.zone, "ignore": t.ignore,
+                "shape": self.shaped, "walk": None if self.walked is None else {
+                    "path": np.round(self.walked, 2).tolist(), "closed": self.closed},
                 "camera": {"host": self.host, "user": self.login[0], "on": self.camera is not None,
                            "at": self.at and [round(v, 2) for v in self.at], "trouble": self.camera_note,
                            "sensed": self.speeds.sensed, "delay": round(self.speeds.delay, 2), "measuring": self.measuring},

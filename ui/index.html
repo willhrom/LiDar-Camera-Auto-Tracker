@@ -17,7 +17,7 @@
     <div class="body" id="lidarBody" hidden>
       <p id="lidarDone"></p>
       <div id="lidarPick">
-        <p class="help" id="layHelp">Set the C1 level in a front corner of the stage, at chest height so that it sees over tables and lecterns. Point its arrow upstage.</p>
+        <p class="help" id="layHelp">Set the C1 level halfway up one side of the stage, at chest height so that it sees over tables and lecterns. Its arrow points upstage, away from the audience, not across the stage.</p>
         <p class="help warn" id="noLidar" hidden>No lidar found on this computer. Plug in its USB cable, or pick another computer.</p>
         <select id="port" aria-label="Where the lidar is"></select>
         <input id="other" placeholder="The other computer's address" aria-label="The other computer's address" autocomplete="off" spellcheck="false" hidden>
@@ -32,8 +32,22 @@
   <section id="stageStep" class="step">
     <h2><button class="head" aria-expanded="false" aria-controls="stageBody"><span class="mark">2</span><span>Stage</span><span class="sum" id="stageSum"></span></button></h2>
     <div class="body" id="stageBody" hidden>
+      <div id="place">
+        <div class="choice two" role="group" aria-label="Shape of the stage"><button id="isBox">Rectangle</button><button id="isOwn">Other shape</button></div>
+        <div id="boxed">
+        <span id="placeLabel">Where the lidar is, seen from the audience</span>
+        <div class="choice" role="group" aria-labelledby="placeLabel"><button data-place="left">Left side</button><button data-place="front">Front</button><button data-place="right">Right side</button></div>
+        <div id="size"><label>Stage width <input id="wide" inputmode="decimal" autocomplete="off"></label><label>Depth <input id="deep" inputmode="decimal" autocomplete="off"></label></div>
+        <p class="help" id="placeHelp"></p>
+        </div>
+      </div>
       <p class="help" id="learnHelp"></p>
       <button id="learn" class="main">Learn the empty stage</button>
+      <div id="walking" hidden>
+        <p class="help" id="walkHelp"></p>
+        <button id="walk">Walk the edge</button>
+        <button id="walkStop" class="quiet">Cancel</button>
+      </div>
       <button id="edit" aria-pressed="false">Edit areas</button>
       <button id="shareInstead" class="quiet">Control from another computer</button>
       <div id="editing" hidden>
@@ -85,7 +99,7 @@
 
   <section id="shotStep">
     <h2 id="shotTitle">Shot</h2>
-    <div id="presets" role="group" aria-labelledby="shotTitle">
+    <div id="presets" class="choice" role="group" aria-labelledby="shotTitle">
       <button data-feel="0.15,0.3,0.04">Tight</button><button data-feel="0.35,0.35,0.04">Natural</button><button data-feel="0.4,0.6,0.1">Calm</button>
     </div>
     <p class="help" id="feelHelp"></p>

@@ -27,11 +27,15 @@ your setup stays. This only works if the project on GitHub is **public**. To pub
 
 ## Set up a stage
 
-1. **Lidar.** Set the C1 level in a front corner of the stage, arrow pointing upstage, at chest height.
+1. **Lidar.** Set the C1 level halfway up one side of the stage, at chest height, with its arrow
+   pointing upstage, away from the audience.
    There it sees over tables and lecterns. Anything taller than the lidar hides whoever is behind it.
    Plug it in and click **Connect**.
-2. **Stage.** Clear the stage and click **Learn the empty stage**. Then **Edit areas**: drag the
-   corners to the real edges, and mark off places that don't count, such as a band.
+2. **Stage.** Choose which side the lidar is on and type the size of the stage. Clear the stage and click **Learn the empty stage**. If it isn't a
+   rectangle, choose **Other shape** and click **Walk the edge**: someone walks once around it, a foot
+   inside the edge, and the lidar draws the outline. On a wide stage, walk around the part that the
+   speaker uses, within about 30 ft of the lidar. **Edit areas** lets
+   you drag the corners to the real edges, and mark off places that don't count, such as a band.
 3. **Camera.** Enter its network address and connect. It senses the camera's speed
    and delay by itself, whenever the camera moves.
    Set the camera's zoom-linked pan/tilt speed to off if you can. If it's on, the app adapts, but needs

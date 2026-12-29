@@ -149,6 +149,7 @@ class Tracker:
         self.background = None
         self.zone = []               # the corners of the stage. Empty: everywhere
         self.ignore = []             # areas in it that don't count, each a list of corners
+        self.everywhere = False      # look outside the zone too, while its edge is being walked
         self.people = []
         self.target = None           # the number of who is followed
         self.where = None            # the last place of the target
@@ -164,6 +165,8 @@ class Tracker:
         xy = xy[self.background.new(xy)]
         r = np.maximum(np.hypot(*xy.T), 1e-6)[:, None]
         xy = xy * (1 + FRONT / r)
+        if self.everywhere:
+            return xy
         if len(self.zone) > 2:
             xy = xy[inside(xy, self.zone)]
         for area in self.ignore:

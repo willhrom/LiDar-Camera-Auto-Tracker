@@ -17,8 +17,10 @@ import numpy as np
 
 import aim
 import camera
+import outline
 import practice
 import share
+import stage
 import tracker
 import updates
 
@@ -261,6 +263,58 @@ class SenseTest(unittest.TestCase):
     def test_learns_nothing_from_a_camera_that_is_stuck(self):
         before = camera.Speeds().table
         self.assertEqual(self.drive(lambda axis, step, t: 0.0, 0.1).table, before)
+
+
+class SetupTest(unittest.TestCase):
+    def test_practice_leaves_the_real_setup_alone(self):
+        with tempfile.TemporaryDirectory() as box, mock.patch.object(stage, "folder", lambda: box):
+            s = stage.Stage()
+            self.addCleanup(s.close)
+            side = [[0.15, -3.0], [9.3, -3.0], [9.3, 3.0], [0.15, 3.0]]
+            s.areas(side, [])
+            s.tracker.background = tracker.Background([5.0] * 500)
+            s.spots = [(1.0, 1.0, 2.0, 3.0)]
+            s.save()
+            s.connect(stage.PRACTICE)
+            self.assertEqual(s.tracker.zone, stage.START)
+            self.assertIsNone(s.tracker.background)
+            s.connect_camera(stage.PRACTICE)
+            s.tracker.background = tracker.Background([9.0] * 500)
+            s.connect("net:127.0.0.1")
+            self.assertEqual((s.tracker.zone, s.spots, s.camera), (side, [(1.0, 1.0, 2.0, 3.0)], None))
+            self.assertEqual(s.tracker.background.far[0], 5.0)
+
+
+class OutlineTest(unittest.TestCase):
+    def walk(self, corners, before=(), after=(), rng=np.random.default_rng(3)):
+        """Somebody goes along these corners, a foot inside the edge, not quite straight."""
+        way = np.array([*before, *corners, corners[0], *after], float)
+        out = [a + (b - a) * k for a, b in zip(way[:-1], way[1:])
+               for k in np.arange(0, 1, 0.12 / np.hypot(*(b - a)))]
+        return np.array(out) + np.cumsum(rng.normal(0, 0.01, (len(out), 2)), axis=0) * 0.3 + rng.normal(0, 0.04, (len(out), 2))
+
+    def check(self, got, corners, size):
+        self.assertLessEqual(len(got), 24)
+        self.assertAlmostEqual(outline.area(got) / size, 1, delta=0.08)
+        self.assertTrue(tracker.inside(corners, got).all())
+
+    def test_draws_stages_that_are_not_rectangles(self):
+        fan = [(1, -2.5), (6, -3), (9, -1.5), (9, 1.5), (6, 2.5), (1, 2)]
+        thrust = [(0, 0), (4, 0), (4, -4), (6, -4), (6, 0), (10, 0), (10, 4), (0, 4)]
+        round_ = [(5 + 3 * math.cos(a), 3 * math.sin(a)) for a in np.linspace(0, 2 * math.pi, 24, endpoint=False)]
+        for corners in (fan, thrust, round_, thrust[::-1]):
+            edge = np.hypot(*(np.roll(corners, -1, 0) - np.array(corners)).T).sum()
+            size = abs(outline.area(corners)) + 0.3 * edge + math.pi * 0.09
+            self.check(outline.shape(self.walk(corners)), corners, size)
+            # Coming from the wings, and leaving again, changes nothing.
+            path = self.walk(corners, before=[(corners[0][0] - 3, corners[0][1] - 1)], after=[(corners[0][0] - 3, corners[0][1] - 2)])
+            self.assertTrue(outline.lap(outline.thin(path))[1])
+            self.check(outline.shape(path), corners, size)
+
+    def test_knows_when_it_was_no_way_around(self):
+        self.assertIsNone(outline.shape(self.walk([(0, 1), (6, 1)])))
+        half = self.walk([(0, 0), (6, 0), (6, 4), (0, 4)])[:80]
+        self.assertFalse(outline.lap(outline.thin(half))[1])
 
 
 class UpdateTest(unittest.TestCase):
