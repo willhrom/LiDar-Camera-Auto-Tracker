@@ -52,12 +52,28 @@ async function ask(path, args = {}) {
 }
 function tell(text, how) { said = text; kind = how; until = Date.now() + 5000; show(); }
 
+/* A press counts if it ends on the button it began on. Safari, and with it the Mac app, can lose a
+   click when anything in the button is redrawn meanwhile, so nothing is redrawn without need either. */
+const words = Object.getOwnPropertyDescriptor(Node.prototype, "textContent");
+Object.defineProperty(Node.prototype, "textContent", { ...words, set(v) { if (words.get.call(this) !== String(v ?? "")) words.set.call(this, v); } });
+let pressed = null, done = null, doneAt = 0;
+addEventListener("pointerdown", e => { const b = e.target.closest?.("button"); pressed = b && !e.button && !b.dataset.way && !b.dataset.zoom ? b : null; }, true);
+addEventListener("pointercancel", () => pressed = null, true);
+addEventListener("pointerup", e => {
+  const b = pressed, r = b?.getBoundingClientRect(); pressed = null; if (!b || !b.isConnected) return;
+  if (e.clientX < r.left - 10 || e.clientX > r.right + 10 || e.clientY < r.top - 10 || e.clientY > r.bottom + 10) return;
+  done = b; doneAt = performance.now(); b.click();
+}, true);
+addEventListener("click", e => { if (e.isTrusted && e.detail && done && performance.now() - doneAt < 600) { e.stopImmediatePropagation(); e.preventDefault(); done = null; } }, true);
+
 /* Turning: say so again and again while a finger is down. The camera stops by itself if that ends. */
+let queue = Promise.resolve(), waiting = 0;              // one after another, or a stop could overtake a start
+function inTurn(path, args, must) { if (waiting && !must) return; waiting++; queue = queue.then(() => ask(path, args)).finally(() => waiting--); }
 const SPEEDS = [["Slow", 9], ["Normal", 20], ["Fast", 34]]; let pace = 1, turning = null, held = null;
 $("speed").onclick = () => { pace = (pace + 1) % 3; $("speedName").textContent = SPEEDS[pace][0]; };
-function stop() { if (!turning) return; clearInterval(turning); turning = null; held.classList.remove("down"); held.dataset.zoom ? ask("/zoom", { speed: 0 }) : ask("/move", { pan: 0, tilt: 0 }); }
+function stop() { if (!turning) return; clearInterval(turning); turning = null; held.classList.remove("down"); held.dataset.zoom ? inTurn("/zoom", { speed: 0 }, true) : inTurn("/move", { pan: 0, tilt: 0 }, true); }
 document.querySelectorAll("[data-way], [data-zoom]").forEach(b => {
-  b.onpointerdown = e => { e.preventDefault(); stop(); b.setPointerCapture(e.pointerId); held = b; b.classList.add("down"); const go = () => { if (b.dataset.zoom) return ask("/zoom", { speed: b.dataset.zoom * SPEEDS[pace][1] }); const [x, y] = b.dataset.way.split(","); ask("/move", { pan: x * SPEEDS[pace][1], tilt: y * SPEEDS[pace][1] }); }; go(); turning = setInterval(go, 200); };
+  b.onpointerdown = e => { e.preventDefault(); stop(); b.setPointerCapture(e.pointerId); held = b; b.classList.add("down"); const go = first => { if (b.dataset.zoom) return inTurn("/zoom", { speed: b.dataset.zoom * SPEEDS[pace][1] }, first === true); const [x, y] = b.dataset.way.split(","); inTurn("/move", { pan: x * SPEEDS[pace][1], tilt: y * SPEEDS[pace][1] }, first === true); }; go(true); turning = setInterval(go, 200); };
   b.onpointerup = b.onpointercancel = b.onlostpointercapture = stop;
 });
 addEventListener("contextmenu", e => e.preventDefault()); addEventListener("blur", stop); document.addEventListener("visibilitychange", () => document.hidden ? stop() : listen());
@@ -71,12 +87,12 @@ function show() {
   $("note").textContent = loud ? said : s && !quiet ? s.note : ""; $("note").className = loud ? kind : s?.warn ? "warn" : "";
   if (!s || quiet) { document.body.dataset.state = "alarm"; $("status").textContent = s ? "No connection to the computer" : "Connecting…"; $("mark").disabled = true; return; }
   const n = s.spots.length, missing = !s.lidar ? "The lidar isn't connected" : !s.learned ? "Learn the empty stage first" : !s.camera ? "Connect the camera first" : s.trouble ? "The camera isn't answering" : "", there = p && !p.hidden;
-  $("status").textContent = s.following ? (missing || (there ? "Following you" : "Lost you. Holding the shot.")) : missing || (!there ? "Step onto the stage" : n < 3 ? `Stand still, frame yourself, save. ${n} of 3` : `${n} spots saved`);
+  $("status").textContent = s.following ? (missing || (there ? "Following you" : "Lost you. Holding the shot.")) : missing || (!p ? "Step onto the stage" : !there ? "The lidar can't see you here" : n < 3 ? `Stand still, frame yourself, save. ${n} of 3` : `${n} spots saved`);
   document.body.dataset.state = missing ? "alarm" : s.following ? (there ? "follow" : "wait") : "";
   document.body.toggleAttribute("data-on", s.following);
   $("pad").hidden = $("mark").hidden = $("unmark").hidden = s.following; if (s.following && held?.dataset.way) stop(); $("zoomNow").textContent = typeof s.zoom === "number" ? `${Math.round(s.zoom * 100)}%` : "";
   document.querySelectorAll("#pad button, #zoom button").forEach(b => b.disabled = !s.camera);
-  $("mark").disabled = !!missing || !there || saving; $("mark").textContent = saving ? "Saving…" : "Save this spot"; $("unmark").disabled = !n;
+  $("mark").disabled = !!missing || !there || saving; $("mark").textContent = saving ? "Hold still…" : "Save this spot"; $("unmark").disabled = !n;
   $("go").textContent = s.following ? "Hold" : "Follow"; $("go").disabled = !s.following && (!!missing || !s.lined);
   draw(p);
 }

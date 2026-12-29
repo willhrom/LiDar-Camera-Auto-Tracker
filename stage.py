@@ -19,6 +19,7 @@ import share
 import tracker
 
 PRACTICE = "practice"
+TAP = 0.18                   # seconds: how long the camera moves at the shortest tap
 START = [[-4.0, 0.6], [4.0, 0.6], [4.0, 5.0], [-4.0, 5.0]]
 
 
@@ -56,6 +57,8 @@ class Stage:
         self.operator, self.following = aim.Operator(), False
         self.nudge, self.nudge_until = (0, 0), 0.0
         self.pull, self.pull_until = 0, 0.0  # zooming by hand
+        self.nudge_from = self.pull_from = 0.0
+        self.wake = threading.Event()        # somebody pressed a button: look at once
         self.trail = collections.deque(maxlen=12)
         self.closing = threading.Event()
         self.camera_note = ""
@@ -392,19 +395,29 @@ class Stage:
         """Turn by hand for as long as this keeps being called."""
         if self.measuring is None:
             self.following = False
-            self.nudge = (max(-49, min(49, int(pan))), max(-49, min(49, int(tilt))))
-            self.nudge_until = time.monotonic() + 0.6
+            now, way = time.monotonic(), (max(-49, min(49, int(pan))), max(-49, min(49, int(tilt))))
+            if not any(way):                         # even the quickest tap turns it a little
+                self.nudge_until = min(self.nudge_until, max(now, self.nudge_from + TAP))
+            else:
+                if way != self.nudge or now > self.nudge_until:
+                    self.nudge_from = now
+                self.nudge, self.nudge_until = way, now + 0.6
+            self.wake.set()
 
     def zoom(self, speed):
         """Zoom for as long as this keeps being called. It may go on while following."""
         if self.measuring is None:
-            self.pull = max(-49, min(49, int(speed)))
-            self.pull_until = time.monotonic() + 0.6
+            now, speed = time.monotonic(), max(-49, min(49, int(speed)))
+            if not speed:
+                self.pull_until = min(self.pull_until, max(now, self.pull_from + TAP))
+            else:
+                if speed != self.pull or now > self.pull_until:
+                    self.pull_from = now
+                self.pull, self.pull_until = speed, now + 0.6
+            self.wake.set()
 
-    def mark(self):
-        """Save where the followed person stands together with where the camera points."""
-        if not self.camera:
-            raise UserError("Connect the camera first.")
+    def _still(self):
+        """Where they have stood for the last second, and where the camera has pointed."""
         with self.lock:
             now = time.monotonic()
             seen = np.array([p[1:] for p in self.trail if now - p[0] < 1.2]).reshape(-1, 2)
@@ -412,7 +425,7 @@ class Stage:
             raise UserError("Nobody is being followed. Have someone stand on the spot, and click "
                             "them on the stage if they aren't picked.")
         if np.ptp(seen, axis=0).max() > 0.35:
-            raise UserError("They're still moving. Ask them to stand still for a second.")
+            raise UserError("Not saved: they kept moving. Stand still for a second.")
         if self.host == PRACTICE:            # there's no picture to go by, so it frames itself
             self.camera.frame(np.median(seen, axis=0))
             self.speeds.places = []
@@ -423,7 +436,23 @@ class Stage:
         except camera.CameraError as e:
             raise UserError(str(e)) from None
         if max(abs(a[0] - at[0]), abs(a[1] - at[1])) > 0.05:
-            raise UserError("The camera is still moving. Wait until it stops.")
+            raise UserError("Not saved: the camera was still moving. Try again.")
+        return seen, at
+
+    def mark(self):
+        """Save where the followed person stands together with where the camera points.
+
+        Waits a few seconds for both of them to be still."""
+        if not self.camera:
+            raise UserError("Connect the camera first.")
+        end = time.monotonic() + 5
+        while True:
+            try:
+                seen, at = self._still()
+                break
+            except UserError:
+                if time.monotonic() > end or self.closing.wait(0.1):
+                    raise
         x, y = np.median(seen, axis=0)
         with self.lock:
             self.spots.append((float(x), float(y), *map(float, at)))
@@ -520,7 +549,11 @@ class Stage:
                     threading.Thread(target=self.save, daemon=True).start()
                 if failed:
                     failed, self.camera_note = 0, ""
-                time.sleep(max(0.0, 0.055 - (time.monotonic() - before)) if following or any(want) or pull else 0.12)
+                if following or any(want) or pull:
+                    time.sleep(max(0.0, 0.055 - (time.monotonic() - before)))
+                else:
+                    self.wake.wait(0.12)
+                    self.wake.clear()
             except camera.CameraError as e:
                 failed += 1
                 sent = None                          # say it again as soon as it answers

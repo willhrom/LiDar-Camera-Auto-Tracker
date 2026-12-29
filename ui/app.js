@@ -11,6 +11,20 @@ async function ask(path, args = {}) {
 }
 function complain(text) { said = text; saidUntil = Date.now() + 7000; if (s) show(); return false; }
 
+/* A press counts if it ends on the button it began on. Safari, and with it the Mac app, can lose a
+   click when anything in the button is redrawn meanwhile, so nothing is redrawn without need either. */
+const words = Object.getOwnPropertyDescriptor(Node.prototype, "textContent");
+Object.defineProperty(Node.prototype, "textContent", { ...words, set(v) { if (words.get.call(this) !== String(v ?? "")) words.set.call(this, v); } });
+let pressed = null, done = null, doneAt = 0;
+addEventListener("pointerdown", e => { const b = e.target.closest?.("button"); pressed = b && !e.button && !b.dataset.way && !b.dataset.zoom ? b : null; }, true);
+addEventListener("pointercancel", () => pressed = null, true);
+addEventListener("pointerup", e => {
+  const b = pressed, r = b?.getBoundingClientRect(); pressed = null; if (!b || !b.isConnected) return;
+  if (e.clientX < r.left - 10 || e.clientX > r.right + 10 || e.clientY < r.top - 10 || e.clientY > r.bottom + 10) return;
+  done = b; doneAt = performance.now(); b.click();
+}, true);
+addEventListener("click", e => { if (e.isTrusted && e.detail && done && performance.now() - doneAt < 600) { e.stopImmediatePropagation(); e.preventDefault(); done = null; } }, true);
+
 /* ---- the panel: one step open at a time ---- */
 const STEPS = ["lidarStep", "stageStep", "cameraStep", "lineStep"];
 let chosen = null, current = "", changing = false;      // chosen: a step the user opened, or "" for none
@@ -47,7 +61,8 @@ $("cameraForm").onsubmit = async e => { e.preventDefault(); if (await ask("/came
 $("practiceCamera").onclick = async () => { if (await ask("/camera", { host: "practice" })) changing = false; };
 $("change").onclick = () => { changing = true; show(); $("host").focus(); };
 $("measure").onclick = () => ask("/measure");
-$("mark").onclick = async () => { $("mark").disabled = true; await ask("/mark"); };
+let marking = false;
+$("mark").onclick = async () => { marking = true; show(); await ask("/mark"); marking = false; show(); };
 $("phoneOn").onclick = () => ask("/phone", { on: true }); $("phoneOff").onclick = () => ask("/phone", { on: false });
 $("unmark").onclick = () => ask("/unmark");
 $("go").onclick = toggle;
@@ -75,8 +90,10 @@ function labels() {
 
 /* Turning by hand: say so again and again while a button is down, or the camera stops. */
 let turning = null, stopping = null;
-function pull(way) { stopTurn(); const send = () => ask("/zoom", { speed: way * 24 }); stopping = () => ask("/zoom", { speed: 0 }); send(); turning = setInterval(send, 200); }
-function turn(way) { stopTurn(); const send = () => ask("/move", { pan: way[0] * $("pace").value, tilt: way[1] * $("pace").value }); stopping = () => ask("/move", { pan: 0, tilt: 0 }); send(); turning = setInterval(send, 200); }
+let queue = Promise.resolve(), waiting = 0;              // one after another, or a stop could overtake a start
+function inTurn(path, args, must) { if (waiting && !must) return; waiting++; queue = queue.then(() => ask(path, args)).finally(() => waiting--); }
+function pull(way) { stopTurn(); const send = first => inTurn("/zoom", { speed: way * 24 }, first === true); stopping = () => inTurn("/zoom", { speed: 0 }, true); send(true); turning = setInterval(send, 200); }
+function turn(way) { stopTurn(); const send = first => inTurn("/move", { pan: way[0] * $("pace").value, tilt: way[1] * $("pace").value }, first === true); stopping = () => inTurn("/move", { pan: 0, tilt: 0 }, true); send(true); turning = setInterval(send, 200); }
 function stopTurn() { if (turning) { clearInterval(turning); turning = null; stopping(); } }
 document.querySelectorAll("[data-way]").forEach(b => { b.onpointerdown = e => { b.setPointerCapture(e.pointerId); turn(b.dataset.way.split(",").map(Number)); }; b.onpointerup = b.onpointercancel = stopTurn; });
 document.querySelectorAll("[data-zoom]").forEach(b => { b.onpointerdown = e => { b.setPointerCapture(e.pointerId); pull(+b.dataset.zoom); }; b.onpointerup = b.onpointercancel = stopTurn; });
@@ -126,8 +143,8 @@ function show() {
   $("sensed").textContent = c.sensed ? `Sensed. The camera answers in ${c.delay.toFixed(2)} s.` : "Not sensed yet. Turning the camera is enough.";
 
   sum("lineSum", s.spots.length ? `${s.spots.length} ${s.spots.length > 1 ? "spots" : "spot"}` : "");
-  $("pad").hidden = !c.on; $("mark").disabled = !c.on || !target || target.hidden || c.measuring !== null; $("mark").classList.toggle("again", lined && s.spots.length > 5);
-  $("markHelp").textContent = !c.on ? "Connect the camera first." : !target ? "Waiting for someone to stand on the stage." : s.spots.length < 3 ? `${3 - s.spots.length} more to go before it can follow.` : s.spots.length < 4 ? "It can follow now. A fourth spot makes it more accurate." : "";
+  $("pad").hidden = !c.on; $("mark").textContent = marking ? "Hold still…" : "Save this spot"; $("mark").disabled = marking || !c.on || !target || target.hidden || c.measuring !== null; $("mark").classList.toggle("again", lined && s.spots.length > 5);
+  $("markHelp").textContent = !c.on ? "Connect the camera first." : !target ? "Waiting for someone to stand on the stage." : target.hidden ? "The lidar can't see them there. Something is in the way." : s.spots.length < 3 ? `${3 - s.spots.length} more to go before it can follow.` : s.spots.length < 4 ? "It can follow now. A fourth spot makes it more accurate." : "";
   document.querySelectorAll(".zoom").forEach(e => e.hidden = !c.on); document.querySelectorAll(".zoomNow").forEach(e => e.textContent = typeof c.zoom === "number" ? `${Math.round(c.zoom * 100)}%` : "");
   const f = s.phone; $("phoneOn").hidden = !!f; $("phoneBox").hidden = !f; $("phoneNet").hidden = !several && !s.network.phone;
   if (f) {

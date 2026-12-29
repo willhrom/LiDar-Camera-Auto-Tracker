@@ -110,6 +110,22 @@ class CameraTest(unittest.TestCase):
         self.assertEqual(self.sim_zooming(), 0)
         self.assertEqual(sum(c.startswith("#Z") for _, c in FakeUE150.asked), 2)
 
+    def test_the_quickest_tap_counts(self):
+        show = stage.Stage(remember=False)
+        self.addCleanup(show.close)
+        show.connect_camera(f"127.0.0.1:{self.server.server_port}")
+        for _ in range(8):
+            time.sleep(0.45)
+            FakeUE150.asked.clear()
+            show.move(20, 0)
+            show.zoom(20)
+            time.sleep(0.01)
+            show.move(0, 0)
+            show.zoom(0)
+            time.sleep(0.45)
+            self.assertEqual([c for _, c in FakeUE150.asked if c != "#PTV"],
+                             ["#PTS7050", "#Z70", "#PTS5050", "#Z50"])
+
     def test_says_what_is_wrong(self):
         FakeUE150.standby = True
         with self.assertRaisesRegex(camera.CameraError, "standby"):
