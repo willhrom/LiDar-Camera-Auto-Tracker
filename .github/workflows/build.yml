@@ -1,0 +1,98 @@
+name: Build the apps
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, name: Windows.exe }
+          - { os: macos-latest, name: Mac-Apple-Silicon.zip }
+          - { os: macos-15-intel, name: Mac-Intel.zip }
+          - { os: ubuntu-22.04, name: Linux.tar.gz }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Test
+        run: |
+          test -f main.py && test -f ui/app.js || { echo "::error::main.py or the ui folder is missing. Upload everything inside the stage-follow folder."; exit 1; }
+          python -m pip install -r requirements.txt pyinstaller==6.22.3 pillow
+          python -m unittest test_stage
+      - name: Build
+        run: python -m PyInstaller --noconfirm StageFollow.spec
+      - name: Try the finished app (Mac)
+        if: runner.os == 'macOS'
+        run: |
+          codesign --verify --deep "dist/Stage Follow.app"
+          "dist/Stage Follow.app/Contents/MacOS/Stage Follow" --selftest
+          mkdir place && ditto "dist/Stage Follow.app" "place/Stage Follow.app" && touch "place/Stage Follow.app/old"
+          "dist/Stage Follow.app/Contents/MacOS/Stage Follow" --replace "$PWD/place/Stage Follow.app" 0 --quiet
+          test ! -e "place/Stage Follow.app/old" && codesign --verify --deep "place/Stage Follow.app"
+          "place/Stage Follow.app/Contents/MacOS/Stage Follow" --selftest
+          ditto -c -k --keepParent "dist/Stage Follow.app" "Stage-Follow-${{ matrix.name }}"
+      - name: Try the finished app (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          function Run($file, $words) {
+            $p = Start-Process $file -ArgumentList $words -PassThru
+            $null = $p.Handle
+            if (-not $p.WaitForExit(240000)) { $p.Kill($true); throw "$words did not finish" }
+            if ($p.ExitCode -ne 0) { throw "$words failed with exit code $($p.ExitCode)" }
+          }
+          Run "dist/Stage-Follow.exe" "--selftest"
+          mkdir "a place" | Out-Null
+          $place = "$PWD\a place\Stage-Follow.exe"
+          Copy-Item "dist/Stage-Follow.exe" $place
+          Add-Content -NoNewline -Path $place -Value "old"                 # still opens, but isn't the same file
+          $old = Start-Process $place -ArgumentList "--selftest" -PassThru  # an update while it's open
+          Start-Sleep 8
+          Run "dist/Stage-Follow.exe" "--replace `"$place`" $($old.Id) --quiet"
+          if ((Get-FileHash $place).Hash -ne (Get-FileHash "dist/Stage-Follow.exe").Hash) { throw "It was not replaced" }
+          Run $place "--selftest"
+          Copy-Item "dist/Stage-Follow.exe" "Stage-Follow-${{ matrix.name }}"
+      - name: Try the finished app (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          dist/Stage-Follow --selftest
+          mkdir place && echo old > place/Stage-Follow
+          dist/Stage-Follow --replace "$PWD/place/Stage-Follow" 0 --quiet && cmp dist/Stage-Follow place/Stage-Follow
+          tar -czf "Stage-Follow-${{ matrix.name }}" -C dist Stage-Follow
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Stage-Follow-${{ matrix.name }}
+          path: Stage-Follow-${{ matrix.name }}
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: ${{ !cancelled() && github.ref_name == github.event.repository.default_branch }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Stage-Follow-*
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls Stage-Follow-*
+          v=v$(sed -n 's/^VERSION = "\([0-9.]*\)".*/\1/p' main.py)
+          gh release view "$v" >/dev/null 2>&1 || gh release create "$v" --title "Stage Follow ${v#v}" --notes "Windows: the .exe. Mac: Apple-Silicon for an M chip, Intel for older ones. Linux: the .tar.gz."
+          gh release upload "$v" Stage-Follow-* --clobber
