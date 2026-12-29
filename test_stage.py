@@ -1,0 +1,352 @@
+import hashlib
+import io
+import json
+import math
+import os
+import re
+import tempfile
+import threading
+import time
+import unittest
+import urllib.error
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from unittest import mock
+from urllib.parse import parse_qs, urlsplit
+
+import numpy as np
+
+import aim
+import camera
+import practice
+import share
+import tracker
+import updates
+
+
+class FakeUE150(BaseHTTPRequestHandler):
+    """Answers the way Panasonic's interface specification says."""
+    asked, standby = [], False
+    sim = None
+
+    def log_message(self, *_):
+        pass
+
+    def do_GET(self):
+        parts = urlsplit(self.path)
+        c = parse_qs(parts.query)["cmd"][0]
+        FakeUE150.asked.append((time.monotonic(), c))
+        if parts.path != "/cgi-bin/aw_ptz":
+            text = "eR1"
+        elif self.standby:
+            text = "eR2:" + c[1:4]
+        elif c == "#PTV":
+            p, t = self.sim.read()
+            text = f"pTV{round(p * camera.UNITS) + 0x8000:04X}{0x8000 - round(t * camera.UNITS):04X}800555FFF"
+        elif m := re.fullmatch(r"#PTS(\d\d)(\d\d)", c):
+            self.sim.drive(int(m[1]) - 50, int(m[2]) - 50)
+            text = "pTS" + m[1] + m[2]
+        else:
+            text = "eR1:" + c[1:]
+        body = text.encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+class CameraTest(unittest.TestCase):
+    def setUp(self):
+        FakeUE150.asked, FakeUE150.standby, FakeUE150.sim = [], False, camera.PracticeCamera()
+        self.server = HTTPServer(("127.0.0.1", 0), FakeUE150)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.box = camera.Camera(f"127.0.0.1:{self.server.server_port}")
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+    def test_reads_drives_and_leaves_time_between_commands(self):
+        pan, tilt = self.box.read()
+        self.assertAlmostEqual(pan, 0, delta=0.02)
+        self.assertAlmostEqual(tilt, 4, delta=0.02)
+        self.box.drive(30, -30)
+        time.sleep(0.5)
+        self.box.stop()
+        after = self.box.read()
+        self.assertGreater(after[0], 1)
+        self.assertLess(after[1], 3)
+        self.assertEqual([c for _, c in self.server.RequestHandlerClass.asked][1:3], ["#PTS8020", "#PTS5050"])
+        when = [t for t, _ in FakeUE150.asked]
+        self.assertGreater(min(np.diff(when)), 0.040)
+
+    def test_says_what_is_wrong(self):
+        FakeUE150.standby = True
+        with self.assertRaisesRegex(camera.CameraError, "standby"):
+            self.box.read()
+        with self.assertRaisesRegex(camera.CameraError, "No answer"):
+            camera.Camera("127.0.0.1:9").read()
+        with self.assertRaises(camera.CameraError):
+            camera.Camera("somewhere/else?x=1")
+
+    def test_learns_the_speeds(self):
+        made = camera.Speeds.measure(self.box)
+        for rate in (0.3, 2.0, 12.0):
+            for way in (1, -1):
+                got = camera.PracticeCamera.speed(made.step(0, way * rate))
+                self.assertAlmostEqual(got * camera.PracticeCamera.QUICK / (way * rate), 1, delta=0.2)
+        self.assertEqual(made.step(1, 0.01), 0)
+        turned = camera.Speeds([1, 49], [-0.08, -60.0], [0.08, 60.0])      # hung upside down
+        self.assertLess(turned.step(0, 5), 0)
+
+
+class ShareTest(unittest.TestCase):
+    def setUp(self):
+        self.news = {"status": "scanning", "info": "Firmware 1.02"}
+        self.sender = share.Sender(lambda: self.news, port=0)
+        self.got = []
+        self.far = share.RemoteLidar("127.0.0.1", self.sender.port)
+        self.far.listener = lambda start, end, points: self.got.append((start, end, points))
+        self.far.start()
+
+    def tearDown(self):
+        self.far.close()
+        self.sender.close()
+
+    def until(self, test, seconds=5):
+        end = time.monotonic() + seconds
+        while not test() and time.monotonic() < end:
+            time.sleep(0.01)
+        self.assertTrue(test())
+
+    def test_readings_arrive_whole_and_at_once(self):
+        self.until(lambda: self.sender.receivers)
+        turn = practice.turn(3.0)
+        sent = time.monotonic()
+        self.sender.publish(0.1, turn)
+        self.until(lambda: self.got)
+        start, end, points = self.got[0]
+        self.assertLess(end - sent, 0.05)
+        self.assertAlmostEqual(end - start, 0.1, places=3)
+        self.assertEqual(len(points), len(turn))
+        self.assertLess(np.abs(np.subtract(points, turn)).max(axis=0)[1], 0.3)
+
+    def test_comes_back_after_the_other_mac_restarts(self):
+        self.until(lambda: self.sender.receivers)
+        port = self.sender.port
+        self.sender.close()
+        self.until(lambda: self.far.status == "waiting")
+        self.assertIn("No connection", self.far.message)
+        self.sender = share.Sender(lambda: self.news, port=port)
+        self.until(lambda: self.sender.receivers, 8)
+        self.sender.publish(0.1, practice.turn(1.0))
+        self.until(lambda: self.far.status == "scanning")
+
+    def test_still_listens_after_a_quiet_while(self):
+        heard = []
+        self.sender.clear = heard.append
+        self.until(lambda: self.far.link)
+        time.sleep(3.5)
+        self.far.clear(True)
+        self.until(lambda: heard == [True])
+
+    def test_tells_when_the_lidar_over_there_has_trouble(self):
+        self.news = {"status": "error", "message": "Check the cable."}
+        self.until(lambda: "Check the cable." in self.far.message)
+
+
+class AimTest(unittest.TestCase):
+    def test_finds_where_the_camera_stands(self):
+        rng = np.random.default_rng(4)
+        for _ in range(12):
+            cx, cy = rng.uniform(-8, 8), rng.uniform(-22, -5)
+            h, turn, way = rng.uniform(0.5, 5), rng.uniform(-60, 60), rng.choice([1, -1])
+
+            def angles(p):
+                dx, dy = p[0] - cx, p[1] - cy
+                return (way * math.degrees(math.atan2(dx, dy)) + turn,
+                        2 - math.degrees(math.atan2(h, math.hypot(dx, dy))))
+            spots = [(-4, 1), (4, 1), (3.5, 5), (-3.5, 5), (0, 3)]
+            saved = [(p[0] + rng.normal(0, 0.03), p[1] + rng.normal(0, 0.03), *angles(p)) for p in spots]
+            made = aim.solve(saved)
+            for p in rng.uniform((-4, 1), (4, 5), (20, 2)):
+                got, want = made.angles(p), angles(p)
+                self.assertLess(abs((got[0] - want[0] + 180) % 360 - 180), 1.0)
+                self.assertLess(abs(got[1] - want[1]), 1.0)
+
+    def test_needs_spots_that_are_apart(self):
+        with self.assertRaises(ValueError):
+            aim.solve([(0, 1, 0, 0), (1, 1, 5, 0)])
+        with self.assertRaises(ValueError):
+            aim.solve([(0, 1, 0, 0), (0.2, 1, 1, 0), (0.1, 1.2, 0, 0)])
+
+
+class TrackerTest(unittest.TestCase):
+    def setUp(self):
+        self.rng = np.random.default_rng(1)
+        self.t = tracker.Tracker()
+        self.t.zone = [[-4.5, 0.5], [4.5, 0.5], [4.5, 5.6], [-4.5, 5.6]]
+        self.t.background = tracker.Background.learn([practice.turn(k / 10, False, self.rng) for k in range(50)])
+
+    def run_for(self, start, end):
+        for k in range(int(start * 10), int(end * 10)):
+            self.t.add(practice.turn(k / 10, True, self.rng), k / 10 + 0.05)
+            yield k / 10 + 0.05
+
+    def test_an_empty_stage_stays_empty(self):
+        for k in range(100):
+            self.t.add(practice.turn(k / 10, False, self.rng), k / 10)
+            self.assertEqual([p for p in self.t.people if p.sure], [])
+
+    def test_follows_the_speaker_past_someone_else(self):
+        off, held = [], 0
+        for when in self.run_for(0, 60):                     # the helper crosses from 10 to 19 s
+            p = self.t.followed
+            if p and when - p.last < 0.3:
+                off.append(np.hypot(*(p.spot - practice.speaker(when))))
+            held += p is not None
+        self.assertGreater(held, 540)
+        self.assertLess(np.median(off), 0.12)
+        self.assertLess(np.percentile(off, 95), 0.40)
+
+    def test_ignored_areas_count_for_nothing(self):
+        self.t.ignore = [[[-5, 0], [5, 0], [5, 6], [-5, 6]]]
+        for _ in self.run_for(0, 5):
+            pass
+        self.assertEqual(self.t.people, [])
+
+    def test_notices_that_the_lidar_was_moved(self):
+        turn = practice.turn(0, False, self.rng)
+        self.assertLess(self.t.background.moved(tracker.to_xy(turn)), 0.1)
+        turned = [((a + 25) % 360, d) for a, d in turn]
+        self.assertGreater(self.t.background.moved(tracker.to_xy(turned)), 0.25)
+
+
+class SenseTest(unittest.TestCase):
+    """Cameras that the app knows nothing about."""
+
+    def drive(self, true, late, seconds=25, steps=(0, 12, -20, 28, -8, 34, -30)):
+        speeds, at, told = camera.Speeds(), [0.0, 0.0], [(0.0, (0, 0))]
+        for n in range(int(seconds / 0.06)):
+            t = n * 0.06
+            if n % 15 == 0:
+                want = (steps[n // 15 % len(steps)],) * 2
+                speeds.told(t, want)
+                told.append((t + late, want))
+            for k in range(12):
+                now = [w for when, w in told if when <= t + k * 0.005][-1]
+                at = [a + true(axis, now[axis], t) * 0.005 for axis, a in enumerate(at)]
+            speeds.saw(t + 0.06, tuple(round(a * camera.UNITS) / camera.UNITS for a in at))
+        return speeds
+
+    def close(self, speeds, true, t=1e9):
+        for axis in (0, 1):
+            for step in (8, 20, 34):
+                self.assertAlmostEqual(speeds.speed(axis, step) / true(axis, step, t), 1, delta=0.15)
+
+    def test_senses_speed_delay_and_direction(self):
+        typical = camera.PracticeCamera.speed
+        true = lambda axis, step, t: typical(step) * (0.5 if axis == 0 else -1.6)
+        made = self.drive(true, 0.2)
+        self.close(made, true)
+        self.assertAlmostEqual(made.delay, 0.2, delta=0.04)
+        self.assertTrue(made.sensed)
+        again = camera.Speeds(**json.loads(json.dumps(made.save())))
+        self.close(again, true)
+
+    def test_notices_when_the_zoom_changes_the_speeds(self):
+        typical = camera.PracticeCamera.speed
+        true = lambda axis, step, t: typical(step) * (1 if t < 12 else 0.4)
+        self.close(self.drive(true, 0.1), true)
+
+    def test_learns_nothing_from_a_camera_that_is_stuck(self):
+        before = camera.Speeds().table
+        self.assertEqual(self.drive(lambda axis, step, t: 0.0, 0.1).table, before)
+
+
+class UpdateTest(unittest.TestCase):
+    def setUp(self):
+        self.box = tempfile.TemporaryDirectory()
+        self.addCleanup(self.box.cleanup)
+        self.app = updates.Updater("1.5", os.path.join(self.box.name, "Update"), False)
+        self.file = b"a new version" * 1000
+        self.release = {"tag_name": "v1.10", "assets": [{
+            "name": updates.asset(), "size": len(self.file), "browser_download_url": self.app.files + "v1.10/x",
+            "digest": "sha256:" + hashlib.sha256(self.file).hexdigest()}]}
+
+    def fetch(self, address, seconds=0):
+        return io.BytesIO(json.dumps(self.release).encode() if "api." in address else self.file)
+
+    def test_finds_only_what_is_newer_and_whole(self):
+        self.assertEqual(self.app.pick(self.release)[0], "1.10")
+        for tag in ("v1.5", "v1.4.9", "nightly"):
+            self.assertIsNone(self.app.pick({**self.release, "tag_name": tag}))
+        for wrong in ({"browser_download_url": "https://example.com/x"}, {"digest": None}, {"name": "x.zip"}):
+            self.assertIsNone(self.app.pick({"tag_name": "v2.0", "assets": [{**self.release["assets"][0], **wrong}]}))
+
+    def test_refuses_a_download_that_was_changed(self):
+        with mock.patch.object(updates, "fetch", self.fetch):
+            self.app.look()
+            with open(self.app.download(), "rb") as f:
+                self.assertEqual(f.read(), self.file)
+            self.file = b"b" + self.file[1:]
+            with self.assertRaises(ValueError):
+                self.app.download()
+
+    def test_says_when_the_project_is_private(self):
+        with mock.patch.object(updates, "fetch", side_effect=urllib.error.HTTPError("", 404, "", {}, None)):
+            self.app.look()
+        self.assertIn("private", self.app.note)
+
+    def test_puts_the_new_one_in_place_or_leaves_the_old_one(self):
+        place, new = (os.path.join(self.box.name, n) for n in ("app", "new"))
+        for path, text in ((place, "old"), (new, "new")):
+            with open(path, "w") as f:
+                f.write(text)
+        with self.assertRaises(OSError):
+            updates.put(new + "er", place)
+        for text in ("old", "new"):
+            with open(place) as f:
+                self.assertEqual(f.read(), text)
+            updates.put(new, place)
+        self.assertEqual(sorted(os.listdir(self.box.name)), ["app", "new"])
+
+
+class SplitTest(unittest.TestCase):
+    def test_a_sudden_stop_with_an_arm_out_stays_one_person(self):
+        """The arm reaches where they would have been, and must not run off with the shot."""
+        t = tracker.Tracker()
+        t.background = tracker.Background([20.0] * len(tracker.Background.learn([[(0, 20000)]] * 5).far))
+        def turn(points):
+            return [(math.degrees(math.atan2(x, y)) % 360, 1000 * (math.hypot(x, y) - tracker.FRONT)) for x, y in points]
+        body = lambda x: [(x + d, 4.0) for d in (-0.15, -0.05, 0.05, 0.15)]
+        when = x = 0.0
+        while x < 2.0:
+            t.add(turn(body(x)), when); when += 0.1; x += 0.19
+        for k in range(20):
+            t.add(turn(body(x) + ([(x + 0.55, 4.0), (x + 0.75, 4.0)] if k < 6 else [])), when); when += 0.1
+        self.assertIsNotNone(t.followed)
+        self.assertLess(abs(t.followed.spot[0] - x), 0.15)
+        self.assertEqual(len([p for p in t.people if p.sure]), 1)
+
+
+class OperatorTest(unittest.TestCase):
+    def test_small_steps_leave_the_shot_alone(self):
+        o = aim.Operator()
+        spots = [o.step((0.2 * math.sin(k / 9), 2), (0, 0), 0.05, 0.06)[0] for k in range(200)]
+        self.assertLess(np.ptp([p[0] for p in spots]), 0.05)
+
+    def test_walks_along_and_comes_to_rest_without_backing_up(self):
+        o, xs = aim.Operator(), []
+        for k in range(300):
+            t = k * 0.06
+            x, v = (0, 0) if t < 1 else (1.2 * (t - 1), 1.2) if t < 5 else (4.8, 0)
+            xs.append(float(o.step((x, 2), (v, 0), 0.05, 0.06)[0][0]))
+        speed = np.diff(xs) / 0.06
+        self.assertLess(abs(np.diff(speed) / 0.06).max(), 7)          # no jerks
+        self.assertLess(abs(xs[int(4.8 / 0.06)] - 1.2 * 3.8), 0.45)      # keeps up
+        self.assertLess(abs(xs[-1] - 4.8), 0.4)                       # ends about right
+        self.assertGreater(speed[int(5.5 / 0.06):].min(), -0.35)      # and only drifts back
+
+
+if __name__ == "__main__":
+    unittest.main()

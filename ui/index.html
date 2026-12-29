@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#15181b">
+<title>Stage Follow</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<aside id="panel" aria-label="Setup">
+  <p id="locked" hidden>The setup is locked while the camera follows. Press Hold to change it.</p>
+
+  <section id="lidarStep" class="step">
+    <h2><button class="head" aria-expanded="false" aria-controls="lidarBody"><span class="mark">1</span><span>Lidar</span><span class="sum" id="lidarSum"></span></button></h2>
+    <div class="body" id="lidarBody" hidden>
+      <p id="lidarDone"></p>
+      <div id="lidarPick">
+        <p class="help" id="layHelp">Set the C1 level in a front corner of the stage, at chest height so that it sees over tables and lecterns. Point its arrow upstage.</p>
+        <p class="help warn" id="noLidar" hidden>No lidar found on this computer. Plug in its USB cable, or pick another computer.</p>
+        <select id="port" aria-label="Where the lidar is"></select>
+        <input id="other" placeholder="The other computer's address" aria-label="The other computer's address" autocomplete="off" spellcheck="false" hidden>
+      </div>
+      <button id="connect" class="main">Connect</button>
+      <button id="practice" class="quiet">Try it on a practice stage</button>
+      <button id="share" aria-pressed="false" hidden>Send to another computer</button>
+      <p class="help" id="shareHelp" hidden></p>
+    </div>
+  </section>
+
+  <section id="stageStep" class="step">
+    <h2><button class="head" aria-expanded="false" aria-controls="stageBody"><span class="mark">2</span><span>Stage</span><span class="sum" id="stageSum"></span></button></h2>
+    <div class="body" id="stageBody" hidden>
+      <p class="help" id="learnHelp"></p>
+      <button id="learn" class="main">Learn the empty stage</button>
+      <button id="edit" aria-pressed="false">Edit areas</button>
+      <button id="shareInstead" class="quiet">Control from another computer</button>
+      <div id="editing" hidden>
+        <p class="help">Drag the corners to the real edges. Click a line to add a corner, double-click a corner to remove it.</p>
+        <button id="ignore">Add ignored area</button>
+        <p class="help">Whoever is in an ignored area, such as a band, is never followed.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="cameraStep" class="step">
+    <h2><button class="head" aria-expanded="false" aria-controls="cameraBody"><span class="mark">3</span><span>Camera</span><span class="sum" id="cameraSum"></span></button></h2>
+    <div class="body" id="cameraBody" hidden>
+      <div id="measuring" hidden>
+        <p id="sensed"></p>
+        <p class="help">Stage Follow senses how fast the camera turns and how soon it answers, whenever it moves. It keeps up when the zoom changes that.</p>
+        <button id="measure">Sense it all now</button>
+        <p class="help" id="measureHelp">Optional. The camera swings a little for about 20 seconds, so only do it off air.</p>
+      </div>
+      <button id="change" hidden>Use a different camera</button>
+      <form id="cameraForm">
+        <label for="host">Network address</label>
+        <input id="host" placeholder="192.168.0.10" autocomplete="off" spellcheck="false">
+        <details><summary>The camera has a login</summary>
+          <input id="user" placeholder="User name" aria-label="User name" autocomplete="off"><input id="password" type="password" placeholder="Password" aria-label="Password" autocomplete="off"></details>
+        <button class="main" id="cameraConnect">Connect</button>
+        <button type="button" id="practiceCamera" class="quiet">Use a practice camera</button>
+      </form>
+    </div>
+  </section>
+
+  <section id="lineStep" class="step">
+    <h2><button class="head" aria-expanded="false" aria-controls="lineBody"><span class="mark">4</span><span>Line up</span><span class="sum" id="lineSum"></span></button></h2>
+    <div class="body" id="lineBody" hidden>
+      <p class="help">Have someone stand still. Frame them with the arrows, then save the spot. Do this at 4 to 6 places, corners included.</p>
+      <div id="pad" aria-label="Turn the camera by hand">
+        <button data-way="0,1" aria-label="Tilt up"><svg viewBox="0 0 20 20"><path d="M4 13l6-6 6 6"/></svg></button>
+        <button data-way="-1,0" aria-label="Pan left"><svg viewBox="0 0 20 20"><path d="M13 4l-6 6 6 6"/></svg></button>
+        <button data-way="1,0" aria-label="Pan right"><svg viewBox="0 0 20 20"><path d="M7 4l6 6-6 6"/></svg></button>
+        <button data-way="0,-1" aria-label="Tilt down"><svg viewBox="0 0 20 20"><path d="M4 7l6 6 6-6"/></svg></button>
+        <label id="padSpeed">Turning speed<input type="range" id="pace" min="8" max="36" value="22"></label>
+      </div>
+      <button id="mark" class="main">Save this spot</button>
+      <p class="help" id="markHelp"></p>
+      <ol id="spots"></ol>
+      <button id="unmark" class="quiet" hidden>Remove all spots</button>
+    </div>
+  </section>
+
+  <section id="shotStep">
+    <h2 id="shotTitle">Shot</h2>
+    <div id="presets" role="group" aria-labelledby="shotTitle">
+      <button data-feel="0.15,0.3,0.04">Tight</button><button data-feel="0.35,0.35,0.04">Natural</button><button data-feel="0.4,0.6,0.1">Calm</button>
+    </div>
+    <p class="help" id="feelHelp"></p>
+    <details><summary>Fine-tune</summary>
+      <label>Steps that don't move the shot <output id="slackOut"></output><input type="range" id="slack" min="0" max="1.5" step="0.05"></label>
+      <label>How gently it moves <output id="easeOut"></output><input type="range" id="ease" min="0.2" max="2" step="0.05"></label>
+      <label>Look ahead <output id="leadOut"></output><input type="range" id="lead" min="0" max="0.5" step="0.01"></label>
+      <p class="help">Raise Look ahead if the camera trails behind someone walking. Lower it if it runs in front.</p>
+    </details>
+  </section>
+
+  <section id="about">
+    <div id="offer" hidden>
+      <strong id="offerText"></strong>
+      <button id="update" class="main">Update</button>
+    </div>
+    <p class="help"><span id="version"></span> <span id="updateNote" role="status"></span> <a id="page" target="_blank" rel="noopener" hidden>Open the download page</a></p>
+    <button id="look" class="quiet">Check for updates</button>
+  </section>
+</aside>
+
+<main>
+  <canvas id="view" tabindex="-1" aria-label="The stage from above. The audience is at the bottom. Click a person to follow them."></canvas>
+  <p id="alert" role="alert" hidden></p>
+  <button id="fold" aria-expanded="true" aria-controls="panel">Hide setup</button>
+  <footer>
+    <button id="go"><span id="goText">Follow</span><kbd>Space</kbd></button>
+    <div id="words"><strong id="status"></strong><span id="note" role="status"></span></div>
+    <div id="meter" hidden><span id="off"></span><div id="track"><i id="dot"></i></div></div>
+  </footer>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

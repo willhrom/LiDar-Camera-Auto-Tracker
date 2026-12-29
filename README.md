@@ -1,0 +1,88 @@
+# Stage Follow
+
+Keeps a Panasonic AW-UE150A on the speaker, using a Slamtec RPLIDAR C1 at the edge of the stage.
+The lidar knows where people stand whatever the light does, and the camera is steered by speed, so
+that it starts, keeps up and stops smoothly. For Windows, Mac and Linux.
+
+## Install
+
+Get the file for your computer from **Releases**.
+
+- **Windows:** open `Stage-Follow-Windows.exe`. It isn't signed by a registered developer, so Windows may
+  warn you: click **More info**, then **Run anyway**. If the firewall asks, allow private networks. The
+  window is drawn by Microsoft Edge.
+- **Mac:** Apple-Silicon is for an M chip, Intel for older Macs. Unzip it and move **Stage Follow** to
+  Applications. The first time, macOS refuses to open it for the same reason. Open **System Settings >
+  Privacy & Security**, scroll down and click **Open Anyway**. When it asks to find devices on your local
+  network, allow it: that's how it reaches the camera.
+- **Linux:** unpack the `.tar.gz` and open `Stage-Follow`. It needs Chrome, Chromium, Edge or another
+  browser. To use the lidar, run `sudo usermod -aG dialout $USER` once, then log out and in.
+
+## Updates
+
+The app looks for a new version on GitHub when it opens and every few hours. At the bottom of the setup it
+then says so, and **Update and restart** installs it. It never updates by itself or while it follows, and
+your setup stays. This only works if the project on GitHub is **public**. To publish a version, raise
+`VERSION` in `main.py` and upload the files. After an update a Mac may ask about the local network again.
+
+## Set up a stage
+
+1. **Lidar.** Set the C1 level in a front corner of the stage, arrow pointing upstage, at chest height.
+   There it sees over tables and lecterns. Anything taller than the lidar hides whoever is behind it.
+   Plug it in and click **Connect**.
+2. **Stage.** Clear the stage and click **Learn the empty stage**. Then **Edit areas**: drag the
+   corners to the real edges, and mark off places that don't count, such as a band.
+3. **Camera.** Enter its network address and connect. It senses the camera's speed
+   and delay by itself, whenever the camera moves.
+   Set the camera's zoom-linked pan/tilt speed to off if you can. If it's on, the app adapts, but needs
+   about a second of movement after each zoom.
+4. **Line up.** Someone stands still, you frame them, you click **Save this spot**. Do 4 to 6 places
+   spread over the whole stage.
+5. **Follow**, or the space bar. The space bar also hands the camera back to you.
+
+The window opens one step at a time and folds the finished ones. Click a step to open it again. While the
+camera follows, the setup is locked. **Hide setup** leaves just the stage and the controls.
+
+Color always means a state: green is following, amber has lost sight of them and holds the shot, red needs
+your help. The meter at the lower right shows how far the speaker is from the middle of the shot.
+
+## Two computers
+
+The lidar can be on one computer and the control on another, in any mix of Windows, Mac and Linux. Put the
+same version of Stage Follow on both, and connect both to the same network, by cable.
+
+1. At the stage, connect the lidar and click **Control from another computer**. Leave the window
+   open. If the system asks whether Stage Follow may accept incoming connections, allow it. From then on it
+   starts sending by itself whenever the app is opened.
+2. At the controls, choose **Lidar on** that computer's name and connect. If it isn't listed, choose
+   **Lidar on another computer...** and enter the address that the first one shows.
+
+Everything else is done at the controls. If the connection or the lidar's cable drops, the shot
+holds, and both sides reconnect by themselves. Anyone on that network could receive the lidar's
+readings, which only show where things stand.
+
+Try it all first with **Try it on a practice stage** and **Use a practice camera**.
+
+If the lidar gets moved, learn the empty stage again and line up again.
+
+## Good to know
+
+- It tells people apart only by where they are. If two people meet, check who is highlighted after,
+  and click the right one.
+- Someone hidden for more than a few seconds is lost. The shot holds, and picks them up when they
+  come out close by.
+- Frame a bit wider for someone who walks fast. In simulated shows a 6 ft wide shot kept people in
+  the frame far better than a 4 ft one.
+- If the shot feels nervous, choose **Calm** under Shot. It then trails a bit more. **Tight** stays closest.
+- Turning the camera with a Panasonic controller while it follows makes the two fight. Press the
+  space bar first.
+- If the computer or the network fails while the camera is moving, the camera may keep turning until
+  someone stops it. Keep a controller at hand, and use a wired network.
+
+## Run or build it yourself
+
+    python3 -m pip install -r requirements.txt
+    python3 main.py
+
+`python3 -m unittest test_stage` runs the tests, and `python3 shows.py`
+plays 20 simulated shows and scores the shot. GitHub builds the apps on every upload.

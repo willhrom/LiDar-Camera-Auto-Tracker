@@ -1,0 +1,251 @@
+"""Finds people on a stage in the lidar's readings, and keeps track of each of them.
+
+Everything is in metres as seen from the lidar at the front edge: x to the right as the
+audience sees it, y upstage. Whatever was there when the stage was empty is ignored.
+"""
+import numpy as np
+
+BINS = 720                   # directions that the empty stage is remembered in
+FRONT = 0.10                 # readings lie on the near side of a body, this far off its middle
+NEAR = 0.60                  # both legs of someone walking stay within this of the person
+
+
+def to_xy(turn):
+    a = np.asarray(turn, float).reshape(-1, 2)
+    t, r = np.radians(a[:, 0]), a[:, 1] / 1000
+    return np.column_stack((r * np.sin(t), r * np.cos(t)))
+
+
+class Background:
+    """How far the lidar sees in every direction when nobody is on stage."""
+
+    def __init__(self, far):
+        self.far = np.asarray(far, float)            # metres, inf where nothing was seen
+        around = np.stack([np.roll(self.far, k) for k in range(-2, 3)])
+        self.limit = around.min(axis=0)
+
+    @classmethod
+    def learn(cls, turns):
+        seen = np.full((len(turns), BINS), np.inf)
+        for k, turn in enumerate(turns):
+            a = np.asarray(turn, float).reshape(-1, 2)
+            np.minimum.at(seen[k], (a[:, 0] / 360 * BINS).astype(int) % BINS, a[:, 1] / 1000)
+        # The nearest that was seen more than once in a while. Lone readings are dust.
+        rank = max(1, len(turns) // 12)
+        return cls(np.sort(seen, axis=0)[rank])
+
+    def new(self, xy):
+        """Which readings are clearly in front of the empty stage."""
+        r = np.hypot(*xy.T)
+        i = (np.degrees(np.arctan2(xy[:, 0], xy[:, 1])) % 360 / 360 * BINS).astype(int) % BINS
+        return (r > 0.10) & (r < self.limit[i] - 0.10 - 0.015 * r)
+
+    def moved(self, xy):
+        """How much of the empty stage is no longer where it was, 0 to 1."""
+        r = np.hypot(*xy.T)
+        i = (np.degrees(np.arctan2(xy[:, 0], xy[:, 1])) % 360 / 360 * BINS).astype(int) % BINS
+        ok = np.isfinite(self.far[i])
+        if ok.sum() < 40:
+            return 0.0
+        low = np.stack([np.roll(self.far, k) for k in range(-2, 3)])
+        low = np.where(np.isfinite(low), low, -1).max(axis=0)[i]
+        return float((r > low + 0.15 + 0.02 * r)[ok].mean())    # nearer may be a person
+
+
+def inside(points, corners):
+    """Which points lie within a polygon."""
+    points, c = np.asarray(points, float).reshape(-1, 2), np.asarray(corners, float)
+    out = np.zeros(len(points), bool)
+    x, y = points.T
+    for (x1, y1), (x2, y2) in zip(c, np.roll(c, -1, axis=0)):
+        cross = (y1 > y) != (y2 > y)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            out ^= cross & (x < (x2 - x1) * (y - y1) / (y2 - y1) + x1)
+    return out
+
+
+def groups(points, gap):
+    """Split points into groups whose members are within gap of another member."""
+    n, label = len(points), np.arange(len(points))
+    if n == 0:
+        return []
+    d = np.hypot(*(points[:, None] - points[None]).transpose(2, 0, 1)) < gap
+    while True:
+        new = np.where(d, label[None], n).min(axis=1)
+        if (new == label).all():
+            return [np.flatnonzero(label == k) for k in np.unique(label)]
+        label = new
+
+
+def middle(points):
+    """The middle of a body: of the trunk if that shows, or halfway between two legs."""
+    parts = groups(points, 0.16)
+    many = np.array([len(g) for g in parts], float)
+    if many.max() >= 3:                              # a trunk. Arms reach out, so leave them
+        parts = [g for g, n in zip(parts, many) if n > 0.5 * many.max()]
+    # Halfway between the edges, or a side with more readings would pull it over.
+    return np.mean([(points[g].min(axis=0) + points[g].max(axis=0)) / 2 for g in parts], axis=0)
+
+
+class Person:
+    """One tracked person: where they are and how they move."""
+
+    PUSH = 1.3               # m/s2: how suddenly people speed up or turn
+    JOLT = 20.0               # how much less it then trusts what it knew
+    ODD = 1.7                # how unlikely a reading is before it means a change of pace
+    BLUR = 0.07              # metres: how far off one measurement is. Legs swing.
+
+    def __init__(self, number, spot, when):
+        self.number, self.when = number, when
+        self.x = np.array([*spot, 0.0, 0.0])
+        self.P = np.diag([0.1, 0.1, 1.0, 1.0]) ** 2
+        self.seen, self.last, self.born = 1, when, when
+        self.sure = False
+        self.beside = None           # whom they first appeared right next to
+
+    def go(self, when):
+        t = max(0.0, when - self.when)
+        F = np.eye(4)
+        F[0, 2] = F[1, 3] = t
+        q = self.PUSH ** 2
+        Q = np.zeros((4, 4))
+        for k in (0, 1):
+            Q[k, k], Q[k, k + 2], Q[k + 2, k], Q[k + 2, k + 2] = \
+                q * t ** 4 / 4, q * t ** 3 / 2, q * t ** 3 / 2, q * t * t
+        if when - self.last > 0.35:                  # out of sight: they rarely keep walking
+            F[2, 2] = F[3, 3] = np.exp(-t / 0.4)
+        self.x, self.P, self.when = F @ self.x, F @ self.P @ F.T + Q, when
+
+    def see(self, spot, count):
+        R = np.eye(2) * (self.BLUR ** 2) * (1 + 3 / max(count, 1))
+        off = np.asarray(spot) - self.x[:2]
+        S = self.P[:2, :2] + R
+        odd = float(off @ np.linalg.solve(S, off))
+        if odd > self.ODD:                           # a sudden stop or turn: trust it less
+            self.P = self.P * min(odd / self.ODD, self.JOLT)
+            S = self.P[:2, :2] + R
+        K = self.P[:, :2] @ np.linalg.inv(S)
+        self.x = self.x + K @ (np.asarray(spot) - self.x[:2])
+        self.P = self.P - K @ self.P[:2]
+        speed = np.hypot(*self.x[2:])
+        if speed > 5:
+            self.x[2:] *= 5 / speed
+        self.seen += 1
+        self.last = self.when
+
+    @property
+    def spot(self):
+        return self.x[:2]
+
+    @property
+    def speed(self):
+        return self.x[2:]
+
+
+class Tracker:
+    KEEP = 2.5               # seconds that someone may be hidden
+
+    def __init__(self):
+        self.background = None
+        self.zone = []               # the corners of the stage. Empty: everywhere
+        self.ignore = []             # areas in it that don't count, each a list of corners
+        self.people = []
+        self.target = None           # the number of who is followed
+        self.where = None            # the last place of the target
+        self.lost_since = None
+        self.auto = True             # take whoever is there when nobody is chosen
+        self.count = 0
+
+    def readings(self, turn):
+        """The readings that may be people."""
+        xy = to_xy(turn)
+        if self.background is None or not len(xy):
+            return np.empty((0, 2))
+        xy = xy[self.background.new(xy)]
+        r = np.maximum(np.hypot(*xy.T), 1e-6)[:, None]
+        xy = xy * (1 + FRONT / r)
+        if len(self.zone) > 2:
+            xy = xy[inside(xy, self.zone)]
+        for area in self.ignore:
+            xy = xy[~inside(xy, area)]
+        return xy
+
+    def add(self, turn, when):
+        """Take in one turn of the lidar. Returns the readings on people."""
+        xy = self.readings(turn)
+        for p in self.people:
+            p.go(when)
+        free = np.ones(len(xy), bool)
+        if len(xy) and self.people:
+            spots = np.stack([p.spot for p in self.people])
+            gap = np.hypot(*(xy[:, None] - spots[None]).transpose(2, 0, 1))
+            # Someone long out of sight may come back a bit further off.
+            reach = np.array([NEAR + min(0.5, 0.3 * (when - p.last)) if p.sure else NEAR
+                              for p in self.people])
+            who = np.where(gap < reach, gap / reach, 9).argmin(axis=1)
+            near = (gap < reach).any(axis=1)
+            # An arm in reach and a trunk just out of it, after a sudden stop, are still one person.
+            for g in groups(xy, 0.30):
+                own = set(who[g][near[g]].tolist())
+                if len(own) == 1:
+                    k = own.pop()
+                    g = g[gap[g, k] < 1.2]
+                    who[g], near[g] = k, True
+            for k, p in enumerate(self.people):
+                mine = near & (who == k)
+                if mine.any():
+                    p.see(middle(xy[mine]), mine.sum())
+                    free &= ~mine
+        left = xy[free]
+        for g in groups(left, 0.45):
+            if len(g) >= 2:
+                self.count += 1
+                new = Person(self.count, left[g].mean(axis=0), when)
+                new.beside = next((p.number for p in self.people if p.sure
+                                   and np.hypot(*(p.spot - new.spot)) < 1.0), None)
+                self.people.append(new)
+        for p in self.people:
+            if p.seen >= 6 and p.when - p.born > 0.4:
+                p.sure = True
+        self.people = [p for p in self.people
+                       if when - p.last < (self.KEEP if p.sure else 0.35)]
+        self._choose(when)
+        return xy
+
+    def _choose(self, when):
+        sure = [p for p in self.people if p.sure]
+        mine = next((p for p in sure if p.number == self.target), None)
+        if mine and when - mine.last > 0.25:
+            # Someone who appears right where they vanished is them, not somebody new.
+            for p in self.people:
+                if p is not mine and (p.born >= mine.last - 0.3 or p.beside == mine.number) and p.seen >= 2 and when - p.last < 0.15 \
+                        and np.hypot(*(p.spot - mine.spot)) < 0.8 + 1.2 * min(when - mine.last, 1.5):
+                    self.people = [q for q in self.people if q is not mine]
+                    p.number, p.sure, mine = mine.number, True, p
+                    break
+        if mine:
+            self.where = mine.spot.copy()
+            self.lost_since = None if when - mine.last < 0.35 else self.lost_since or when
+            return
+        if self.target is not None and self.lost_since is None:
+            self.lost_since = when
+        there = [p for p in sure if when - p.last < 0.35]
+        if self.target is not None and self.where is not None:
+            # Lost: whoever turns up close to where they vanished is taken to be them.
+            close = [p for p in there if np.hypot(*(p.spot - self.where))
+                     < 1.2 + 0.8 * min(when - self.lost_since, 4)]
+            if len(close) == 1:
+                self.follow(close[0].number)
+                return
+        if self.auto and len(there) == 1 and (self.target is None or when - self.lost_since > 3):
+            self.follow(there[0].number)
+
+    def follow(self, number):
+        self.target, self.lost_since = number, None
+        p = self.followed
+        if p:
+            self.where = p.spot.copy()
+
+    @property
+    def followed(self):
+        return next((p for p in self.people if p.number == self.target), None)

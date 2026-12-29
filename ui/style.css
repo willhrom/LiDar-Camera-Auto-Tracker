@@ -1,0 +1,83 @@
+/* Used in a dark booth during a show. The interface is gray, and color always means a state:
+   green follows, amber holds on, red needs a hand. */
+:root {
+  color-scheme: dark;
+  --house: #0d0f11; --panel: #15181b; --raise: #23282d; --over: #2d3339; --line: #272c31;
+  --text: #eceff1; --soft: #9aa3ab; --go: #46d48a; --wait: #f2b544; --alarm: #ff7d6b; --state: var(--soft);
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; height: 100vh; display: grid; grid-template-columns: 312px 1fr; overflow: hidden; background: var(--house); color: var(--text);
+  font: 14px/1.45 -apple-system, "Helvetica Neue", "Segoe UI", sans-serif; font-variant-numeric: tabular-nums; -webkit-user-select: none; user-select: none; }
+body.folded { grid-template-columns: 1fr; } .folded aside { display: none; }
+body[data-state=follow] { --state: var(--go); } body[data-state=wait] { --state: var(--wait); } body[data-state=alarm] { --state: var(--alarm); }
+
+button, input, select { font: inherit; color: var(--text); }
+button { background: var(--raise); border: 0; border-radius: 8px; padding: 9px 14px; cursor: default; }
+button:hover:not(:disabled) { background: var(--over); } button:active:not(:disabled) { background: #3a4149; }
+button:disabled { opacity: .4; }
+button[aria-pressed=true] { background: var(--text); color: var(--house); } button[aria-pressed=true]:hover { background: #fff; }
+.main { font-weight: 600; background: var(--text); color: var(--house); }
+.main:hover:not(:disabled) { background: #fff; } .main:active:not(:disabled) { background: #cfd5da; }
+.main.again { background: var(--raise); color: var(--text); font-weight: 400; } .main.again:hover:not(:disabled) { background: var(--over); }
+.quiet { background: none; color: var(--soft); } .quiet:hover:not(:disabled) { background: none; color: var(--text); }
+input:not([type=range]), select { width: 100%; background: var(--house); border: 1px solid #343b42; border-radius: 8px; padding: 8px 10px; }
+input::placeholder { color: #7b848c; }
+input[type=range] { width: 100%; accent-color: #c3cad0; }
+:focus-visible { outline: 2px solid #8fb8ff; outline-offset: 2px; }
+.help { margin: 0; color: var(--soft); font-size: 13px; } .help.warn { color: var(--wait); }
+
+aside { background: var(--panel); overflow-y: auto; scrollbar-width: thin; scrollbar-color: #343b42 transparent; }
+h2 { margin: 0; font-size: 15px; font-weight: 600; }
+#locked { margin: 0; padding: 14px 20px; color: var(--soft); font-size: 13px; border-bottom: 1px solid var(--line); }
+.step { border-bottom: 1px solid var(--line); }
+.head { width: 100%; display: grid; grid-template-columns: 24px auto 1fr; gap: 12px; align-items: center; padding: 15px 20px; text-align: left; font-weight: 600; background: none; border-radius: 0; }
+.head:hover:not(:disabled) { background: #1b1f23; } .head:disabled { opacity: 1; } .head:focus-visible { outline-offset: -3px; }
+.mark { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; background: var(--raise); color: var(--soft); }
+.now .mark { background: var(--text); color: var(--house); }
+.ok .mark { font-size: 0; background: none; border: 1.5px solid #59636c; }
+.ok .mark::after { content: ""; width: 9px; height: 5px; border: solid var(--text); border-width: 0 0 2px 2px; transform: translateY(-2px) rotate(-45deg); }
+.later .head { color: var(--soft); }
+.sum { justify-self: end; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; font-size: 13px; color: var(--soft); } .sum.warn { color: var(--wait); }
+.body { display: grid; gap: 10px; padding: 0 20px 20px; } .body p { margin: 0; } .body p:empty { display: none; }
+.body > div, .body form, #editing { display: grid; gap: 10px; }
+.body label[for] { font-size: 13px; color: var(--soft); margin-bottom: -6px; }
+summary { color: var(--soft); font-size: 13px; padding: 2px 0; } summary:hover { color: var(--text); } details > input { margin-top: 8px; }
+
+.body #pad { grid-template-columns: repeat(3, 42px) 1fr; grid-template-rows: repeat(3, 34px); gap: 4px; margin: 4px 0; }
+#pad button { padding: 0; display: grid; place-items: center; touch-action: none; }
+#pad button:nth-child(1) { grid-area: 1 / 2; } #pad button:nth-child(2) { grid-area: 2 / 1; } #pad button:nth-child(3) { grid-area: 2 / 3; } #pad button:nth-child(4) { grid-area: 3 / 2; }
+#pad svg { width: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+#padSpeed { grid-area: 1 / 4 / 4 / 5; margin-left: 14px; display: grid; align-content: center; gap: 4px; color: var(--soft); font-size: 13px; }
+#spots { list-style: none; margin: 0; padding: 0; } #spots li { display: flex; justify-content: space-between; align-items: center; padding: 1px 0; }
+#spots button { padding: 4px 0 4px 12px; background: none; color: var(--soft); font-size: 13px; } #spots button:hover { color: var(--text); }
+
+#shotStep { padding: 18px 20px 28px; display: grid; gap: 12px; }
+#presets { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; padding: 2px; border-radius: 9px; background: var(--house); }
+#presets button { padding: 7px 0; border-radius: 7px; background: none; color: var(--soft); } #presets button:hover { color: var(--text); }
+#presets button[aria-pressed=true] { background: var(--over); color: var(--text); font-weight: 600; }
+#shotStep details label { display: grid; grid-template-columns: 1fr auto; margin: 14px 0; font-size: 13px; } output { color: var(--soft); }
+#shotStep details input { grid-column: 1 / -1; margin: 6px 0 0; }
+
+#about { padding: 16px 20px 24px; border-top: 1px solid var(--line); display: grid; gap: 10px; }
+#look { justify-self: start; padding: 0; font-size: 13px; } #offer { display: grid; gap: 10px; } #about a { color: var(--text); }
+
+main { display: grid; grid-template-rows: minmax(0, 1fr) auto; height: 100vh; min-width: 0; position: relative; }
+#view { width: 100%; height: 100%; display: block; min-height: 0; } #view:focus { outline: none; }
+#fold { position: absolute; top: 14px; left: 14px; padding: 6px 12px; font-size: 13px; background: rgba(35, 40, 45, .85); color: var(--soft); } #fold:hover { color: var(--text); }
+#alert { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); margin: 0; width: max-content; max-width: min(560px, 60%); padding: 10px 16px; border-radius: 8px; background: #4b201a; color: #ffddd6; }
+footer { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 22px; align-items: center; min-height: 104px; padding: 16px 24px 16px 20px; background: var(--panel); border-top: 2px solid var(--line); transition: border-color .25s; }
+#go { display: grid; justify-items: center; gap: 1px; width: 168px; height: 70px; align-content: center; border-radius: 12px; font-size: 21px; font-weight: 700; background: var(--go); color: #06170e; }
+#go:hover:not(:disabled) { background: #63e3a1; } #go:active:not(:disabled) { background: #36ba76; }
+#go.on, #go.on:hover:not(:disabled) { background: var(--text); color: var(--house); }
+#go:disabled { background: var(--raise); color: var(--soft); opacity: 1; }
+kbd { font: inherit; font-size: 12px; font-weight: 400; opacity: .75; }
+#words strong { display: block; font-size: 22px; line-height: 1.25; font-weight: 600; letter-spacing: -.01em; }
+body[data-state] footer { border-color: var(--state); }
+body[data-state] #status { color: var(--state); } #note { color: var(--soft); } #note:empty { display: none; } #note.warn { color: var(--alarm); }
+#meter { width: 220px; } #off { display: block; text-align: center; font-size: 14px; margin-bottom: 8px; }
+#track { position: relative; height: 14px; border-radius: 7px; background: linear-gradient(90deg, transparent calc(50% - 1px), #6b757e 0 calc(50% + 1px), transparent 0), var(--house); }
+#dot { position: absolute; top: 0; left: 50%; width: 14px; height: 14px; margin-left: -7px; border-radius: 50%; background: var(--state); }
+body:not([data-state]) #dot { background: var(--text); }
+@media (max-width: 1080px) { #meter { width: 150px; } footer { gap: 16px; } #go { width: 140px; } #words strong { font-size: 19px; } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
