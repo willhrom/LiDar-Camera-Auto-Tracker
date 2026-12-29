@@ -57,7 +57,8 @@ class Stage:
         self.operator, self.following = aim.Operator(), False
         self.nudge, self.nudge_until = (0, 0), 0.0
         self.pull, self.pull_until = 0, 0.0  # zooming by hand
-        self.nudge_from = self.pull_from = 0.0
+        self.told_turn = self.told_zoom = 0.0    # when the camera was last told to start
+        self.tap = self.tap_zoom = None      # when a press came that the camera wasn't told about yet
         self.wake = threading.Event()        # somebody pressed a button: look at once
         self.trail = collections.deque(maxlen=12)
         self.closing = threading.Event()
@@ -396,24 +397,26 @@ class Stage:
         if self.measuring is None:
             self.following = False
             now, way = time.monotonic(), (max(-49, min(49, int(pan))), max(-49, min(49, int(tilt))))
-            if not any(way):                         # even the quickest tap turns it a little
-                self.nudge_until = min(self.nudge_until, max(now, self.nudge_from + TAP))
-            else:
-                if way != self.nudge or now > self.nudge_until:
-                    self.nudge_from = now
-                self.nudge, self.nudge_until = way, now + 0.6
+            with self.lock:
+                if not any(way):                     # a tap still counts, see _pressed
+                    self.nudge_until = min(self.nudge_until, max(now, self.told_turn + TAP))
+                else:
+                    if way != self.nudge or now > self.nudge_until:
+                        self.tap = now
+                    self.nudge, self.nudge_until = way, now + 0.6
             self.wake.set()
 
     def zoom(self, speed):
         """Zoom for as long as this keeps being called. It may go on while following."""
         if self.measuring is None:
             now, speed = time.monotonic(), max(-49, min(49, int(speed)))
-            if not speed:
-                self.pull_until = min(self.pull_until, max(now, self.pull_from + TAP))
-            else:
-                if speed != self.pull or now > self.pull_until:
-                    self.pull_from = now
-                self.pull, self.pull_until = speed, now + 0.6
+            with self.lock:
+                if not speed:
+                    self.pull_until = min(self.pull_until, max(now, self.told_zoom + TAP))
+                else:
+                    if speed != self.pull or now > self.pull_until:
+                        self.tap_zoom = now
+                    self.pull, self.pull_until = speed, now + 0.6
             self.wake.set()
 
     def _still(self):
@@ -508,6 +511,13 @@ class Stage:
     def hold(self):
         self.following = False
 
+    @staticmethod
+    def _pressed(now, until, tap):
+        """Whether a button is down, or was and the camera hasn't heard of it yet.
+
+        So even the quickest tap counts, however slow the camera or this computer is."""
+        return now < until or tap is not None and now - tap < 2
+
     def _control(self):
         """Runs all the time. The only place that drives the camera while following."""
         sent, sent_when, steer, last, following = (0, 0), 0.0, None, time.monotonic(), False
@@ -531,7 +541,9 @@ class Stage:
                         steer, last = aim.Steer(self.speeds), now
                     following = self.following
                     want = (0, 0)
-                    if now < self.nudge_until:
+                    tap, tap_zoom = self.tap, self.tap_zoom
+                    pull = self.pull if self._pressed(now, self.pull_until, tap_zoom) else 0
+                    if self._pressed(now, self.nudge_until, tap):
                         want = self.nudge
                     elif following and self.aim and steer:
                         t, last = min(now - last, 0.25), now
@@ -541,9 +553,9 @@ class Stage:
                         self.speeds.told(time.monotonic(), want)
                     box.drive(*want)
                     sent, sent_when = want, time.monotonic()
-                pull = self.pull if now < self.pull_until else 0
                 if pull != box.zooming:
                     box.pull(pull)
+                self._heard(tap, tap_zoom)
                 if any(want) and now - kept > 30:    # what was sensed is worth keeping
                     kept = now
                     threading.Thread(target=self.save, daemon=True).start()
@@ -567,6 +579,19 @@ class Stage:
                 sent = (0, 0)
         if self.camera:
             self.camera.stop()
+
+    def _heard(self, tap, tap_zoom):
+        """The camera was told about these presses. Let each last a moment."""
+        with self.lock:
+            now = time.monotonic()
+            if tap is not None:
+                self.told_turn, self.nudge_until = now, max(self.nudge_until, now + TAP)
+                if self.tap == tap:
+                    self.tap = None
+            if tap_zoom is not None:
+                self.told_zoom, self.pull_until = now, max(self.pull_until, now + TAP)
+                if self.tap_zoom == tap_zoom:
+                    self.tap_zoom = None
 
     def _steps(self, steer, at, now, t):
         p, o = self.tracker.followed, self.operator

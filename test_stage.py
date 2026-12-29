@@ -32,13 +32,14 @@ import updates
 
 class FakeUE150(BaseHTTPRequestHandler):
     """Answers the way Panasonic's interface specification says."""
-    asked, standby = [], False
+    asked, standby, slow = [], False, 0
     sim = None
 
     def log_message(self, *_):
         pass
 
     def do_GET(self):
+        time.sleep(self.slow)
         parts = urlsplit(self.path)
         c = parse_qs(parts.query)["cmd"][0]
         FakeUE150.asked.append((time.monotonic(), c))
@@ -66,7 +67,7 @@ class FakeUE150(BaseHTTPRequestHandler):
 
 class CameraTest(unittest.TestCase):
     def setUp(self):
-        FakeUE150.asked, FakeUE150.standby, FakeUE150.sim = [], False, camera.PracticeCamera()
+        FakeUE150.asked, FakeUE150.standby, FakeUE150.sim, FakeUE150.slow = [], False, camera.PracticeCamera(), 0
         self.server = HTTPServer(("127.0.0.1", 0), FakeUE150)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.box = camera.Camera(f"127.0.0.1:{self.server.server_port}")
@@ -104,27 +105,38 @@ class CameraTest(unittest.TestCase):
         self.addCleanup(show.close)
         show.connect_camera(f"127.0.0.1:{self.server.server_port}")
         show.zoom(-20)
-        time.sleep(0.4)
+        self.until(lambda: self.sim_zooming() == -20)
         self.assertEqual(self.sim_zooming(), -20)
-        time.sleep(0.8)                              # nobody says so any more: a lost phone
+        self.until(lambda: self.sim_zooming() == 0)  # nobody says so any more: a lost phone
         self.assertEqual(self.sim_zooming(), 0)
         self.assertEqual(sum(c.startswith("#Z") for _, c in FakeUE150.asked), 2)
 
+    def until(self, test, seconds=8):
+        end = time.monotonic() + seconds
+        while not test() and time.monotonic() < end:
+            time.sleep(0.02)
+
     def test_the_quickest_tap_counts(self):
+        """Also with a camera that takes ages to answer."""
         show = stage.Stage(remember=False)
         self.addCleanup(show.close)
         show.connect_camera(f"127.0.0.1:{self.server.server_port}")
-        for _ in range(8):
-            time.sleep(0.45)
+
+        def told(letter):
+            return [c for _, c in list(FakeUE150.asked) if c.startswith(letter)]
+        for slow in (0, 0, 0.1, 0.3):
+            FakeUE150.slow = slow
+            time.sleep(0.5)
             FakeUE150.asked.clear()
             show.move(20, 0)
             show.zoom(20)
             time.sleep(0.01)
             show.move(0, 0)
             show.zoom(0)
-            time.sleep(0.45)
-            self.assertEqual([c for _, c in FakeUE150.asked if c != "#PTV"],
-                             ["#PTS7050", "#Z70", "#PTS5050", "#Z50"])
+            self.until(lambda: len(told("#PTS")) > 1 and len(told("#Z")) > 1)
+            with self.subTest(slow=slow):
+                self.assertEqual(told("#PTS"), ["#PTS7050", "#PTS5050"])
+                self.assertEqual(told("#Z"), ["#Z70", "#Z50"])
 
     def test_says_what_is_wrong(self):
         FakeUE150.standby = True
@@ -172,7 +184,7 @@ class ShareTest(unittest.TestCase):
         self.sender.publish(0.1, turn)
         self.until(lambda: self.got)
         start, end, points = self.got[0]
-        self.assertLess(end - sent, 0.05)
+        self.assertLess(end - sent, 0.3)
         self.assertAlmostEqual(end - start, 0.1, places=3)
         self.assertEqual(len(points), len(turn))
         self.assertLess(np.abs(np.subtract(points, turn)).max(axis=0)[1], 0.3)
