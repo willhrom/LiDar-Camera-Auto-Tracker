@@ -7,6 +7,7 @@ import numpy as np
 
 BINS = 720                   # directions that the empty stage is remembered in
 FRONT = 0.10                 # readings lie on the near side of a body, this far off its middle
+STEP = np.radians(0.72)      # between two readings of the C1
 NEAR = 0.60                  # both legs of someone walking stay within this of the person
 
 
@@ -90,9 +91,17 @@ def middle(points):
 class Person:
     """One tracked person: where they are and how they move."""
 
-    PUSH = 1.3               # m/s2: how suddenly people speed up or turn
-    JOLT = 20.0               # how much less it then trusts what it knew
-    ODD = 1.7                # how unlikely a reading is before it means a change of pace
+    HALF = 0.14              # metres: half as wide as a trunk
+    DEEP = 0.14              # how far off a trunk's surface a reading may be
+    HOLD = 0.25              # how much it takes to believe that the trunk isn't where it was expected
+    HIDDEN = 0.35             # what a reading in front of the trunk counts
+    THROUGH = 2.0            # what one behind its surface counts against it
+    CALM = 0.7               # how much of the pace to expect of someone who hardly moves
+    SIDE, NEARER = np.meshgrid(np.arange(-0.66, 0.67, 0.03), np.arange(-0.54, 0.55, 0.04))
+
+    PUSH = 2.3               # m/s2: how suddenly people speed up or turn
+    JOLT = 11.0               # how much less it then trusts what it knew
+    ODD = 3.0                # how unlikely a reading is before it means a change of pace
     BLUR = 0.07              # metres: how far off one measurement is. Legs swing.
 
     def __init__(self, number, spot, when):
@@ -101,6 +110,7 @@ class Person:
         self.P = np.diag([0.1, 0.1, 1.0, 1.0]) ** 2
         self.seen, self.last, self.born = 1, when, when
         self.sure = False
+        self.wide = 0.3              # the widest part that is usually seen of them
         self.beside = None           # whom they first appeared right next to
 
     def go(self, when):
@@ -115,6 +125,35 @@ class Person:
         if when - self.last > 0.35:                  # out of sight: they rarely keep walking
             F[2, 2] = F[3, 3] = np.exp(-t / 0.4)
         self.x, self.P, self.when = F @ self.x, F @ self.P @ F.T + Q, when
+
+    def trunk(self, points):
+        """The middle of their trunk. Hands and arms, wherever they reach, don't count.
+
+        It tries a body-sized surface at many places and takes the one that explains the most
+        readings, but only leaves the expected place for a good reason."""
+        parts = groups(points, 0.16)
+        wide = max(np.hypot(*np.ptp(points[g], axis=0)) for g in parts)
+        self.wide += 0.1 * (wide - self.wide)
+        if self.wide < 0.2:                          # low down: these are legs
+            return middle(points)
+        far = max(float(np.hypot(*self.x[:2])), 0.3)
+        out = self.x[:2] / far                       # away from the lidar
+        side = np.array([out[1], -out[0]])
+        pace = np.hypot(*self.x[2:])                 # arms can fake a slow drift
+        base = self.x[:2] - self.x[2:] * 0.1 * (1 - self.CALM) * max(0, 1 - pace / 0.5)
+        rel = points - base
+        x, r = rel @ side, rel @ out
+        dx = np.abs(x[:, None, None] - self.SIDE)
+        dr = r[:, None, None] - self.NEARER - 0.08 * np.minimum(dx / self.HALF, 1.2) ** 2
+        there = np.clip((self.HALF + 0.05 - dx) / 0.08, 0, 1)
+        fits = np.exp(-(dr / self.DEEP) ** 2 / 2)
+        # An arm in front may hide the trunk. But nothing can be seen through it.
+        fits = there * np.where(dr < 0, np.maximum(fits, self.HIDDEN), fits - self.THROUGH * np.clip(dr / self.DEEP - 1, 0, 1))
+        due = max(2.0, 2 * self.HALF / max(far * STEP, 0.02))
+        good = np.minimum(fits.sum(axis=0) / due, 1.0)
+        score = good - self.HOLD * (self.SIDE ** 2 + self.NEARER ** 2) / 0.09
+        k = np.unravel_index(score.argmax(), score.shape)
+        return base + self.SIDE[k] * side + self.NEARER[k] * out
 
     def see(self, spot, count):
         R = np.eye(2) * (self.BLUR ** 2) * (1 + 3 / max(count, 1))
@@ -197,15 +236,17 @@ class Tracker:
             for k, p in enumerate(self.people):
                 mine = near & (who == k)
                 if mine.any():
-                    p.see(middle(xy[mine]), mine.sum())
+                    p.see(p.trunk(xy[mine]), mine.sum())
                     free &= ~mine
         left = xy[free]
         for g in groups(left, 0.45):
             if len(g) >= 2:
-                self.count += 1
-                new = Person(self.count, left[g].mean(axis=0), when)
+                new = Person(self.count + 1, left[g].mean(axis=0), when)
                 new.beside = next((p.number for p in self.people if p.sure
-                                   and np.hypot(*(p.spot - new.spot)) < 1.0), None)
+                                   and np.hypot(*(p.spot - new.spot)) < 1.1), None)
+                if new.beside and np.hypot(*np.ptp(left[g], axis=0)) < 0.22:
+                    continue                         # a hand of theirs
+                self.count += 1
                 self.people.append(new)
         for p in self.people:
             if p.seen >= 6 and p.when - p.born > 0.4:

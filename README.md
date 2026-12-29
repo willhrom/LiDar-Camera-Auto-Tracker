@@ -27,9 +27,10 @@ your setup stays. This only works if the project on GitHub is **public**. To pub
 
 ## Set up a stage
 
-1. **Lidar.** Set the C1 level halfway up one side of the stage, at chest height, with its arrow
+1. **Lidar.** Set the C1 level halfway up one side of the stage, about 37 inches (95 cm) up, with its arrow
    pointing upstage, away from the audience.
-   There it sees over tables and lecterns. Anything taller than the lidar hides whoever is behind it.
+   That is just over
+   a table and below most gestures. At chest height it works too, but arms pull at the shot a little. Anything taller than the lidar hides whoever is behind it.
    Plug it in and click **Connect**.
 2. **Stage.** Choose which side the lidar is on and type the size of the stage. Clear the stage and click **Learn the empty stage**. If it isn't a
    rectangle, choose **Other shape** and click **Walk the edge**: someone walks once around it, a foot

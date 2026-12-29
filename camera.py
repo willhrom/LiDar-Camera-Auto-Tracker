@@ -144,7 +144,7 @@ class Speeds:
     DELAYS = tuple(round(0.03 * k, 2) for k in range(1, 13))    # seconds that are tried out
     TYPICAL = 0.12
     WINDOW = 0.45            # seconds of movement compared at a time
-    LEARN = 0.12             # how much of a difference is believed each time
+    LEARN = 2.0              # how much of a difference is believed, per second of movement
 
     def __init__(self, steps=None, pan=None, tilt=None, measured=False, delay=None):
         self.steps = list(steps or [1, 49])
@@ -247,10 +247,12 @@ class Speeds:
         if when - start < self.WINDOW * 0.8:
             return
         spans = self._spans(start - self.delay, when - self.delay)
+        # The stretches overlap, more so on a fast computer. So only what is new counts.
+        new = when - self.places[-2][0]
         for axis in (0, 1):
-            self._learn(axis, at[axis] - there[axis], spans)
+            self._learn(axis, at[axis] - there[axis], spans, new, new / (when - start))
 
-    def _learn(self, axis, way, spans):
+    def _learn(self, axis, way, spans, seconds, part_new):
         share, due, total = [0.0] * len(self.steps), 0.0, 0.0
         for t, steps in spans:
             if steps[axis]:
@@ -272,12 +274,13 @@ class Speeds:
                 return
         if not 0.12 < way / due < 8:                 # stuck at its limit, or somebody else turns it
             return
-        self.moved[axis] += abs(way) * 0.12          # these stretches overlap
+        self.moved[axis] += abs(way) * part_new
+        believe = min(0.4, self.LEARN * seconds)
         off = max(-0.7, min(0.7, math.log(way / due)))
         t = self.table[axis]
         for i, part in enumerate(share):
             # What is wrong with one speed is partly wrong with all of them.
-            t[i] = min(400.0, max(1e-3, t[i] * math.exp(self.LEARN * off * (0.35 + 0.65 * part / due))))
+            t[i] = min(400.0, max(1e-3, t[i] * math.exp(believe * off * (0.35 + 0.65 * part / due))))
         for i in range(1, len(t)):
             t[i] = max(t[i], t[i - 1] * 1.001)
 

@@ -19,6 +19,7 @@ FT = 0.3048
 CAMERA = (1.0, -60 * FT, 2.2)            # x, y, and height over what it frames
 LIDAR = (-4.9, 3.05)                     # halfway up the side, on the audience's left
 ZONE = [(-4.5, 0.1), (4.5, 0.1), (4.5, 6.0), (-4.5, 6.0)]
+HEIGHT = 0.95                            # of the lidar above the stage
 FRAME = 4 * FT                           # how wide the shot is where the speaker stands
 LECTERN = [((-1.9, 1.4), (-1.3, 1.4)), ((-1.3, 1.4), (-1.3, 1.8)), ((-1.3, 1.8), (-1.9, 1.8)),
            ((-1.9, 1.8), (-1.9, 1.4))]
@@ -101,7 +102,8 @@ class Show:
     """One show, step by step: the lidar turns, the app thinks, the camera moves."""
 
     def __init__(self, walk, seed=0, others=(), drop=0.03, shin=False, stool=None, late=0.004, gaps=(),
-                 lag=0.09, wrong=0.06, sloppy=0.03, tall=False, box=None, sense=True):
+                 lag=0.09, wrong=0.06, sloppy=0.03, tall=False, box=None, sense=True, hands=True,
+                 height=HEIGHT, tall_person=1.75):
         self.rng = np.random.default_rng(seed)
         self.walk, self.others, self.drop, self.shin, self.stool = walk, others, drop, shin, stool
         self.late, self.gaps, self.lag = late, gaps, lag
@@ -113,7 +115,8 @@ class Show:
         t.background = tracker.Background.learn([self.turn(-99 + k / 10, False) for k in range(50)])
         # box is an unknown camera: how fast compared to a typical one, how its curve bends, which way
         # it turns, and a moment when the zoom changes its speeds.
-        self.box, self.sense = box, sense
+        self.box, self.sense, self.hands = box, sense, hands
+        self.height, self.tall_person = height, tall_person
         # Otherwise the speeds were measured, but not perfectly.
         real = [camera.PracticeCamera.speed(k) for k in camera.STEPS]
         off = self.rng.normal(1, wrong / 2, (2, len(real)))
@@ -136,6 +139,38 @@ class Show:
             v = math.copysign(fast * 6 * (abs(v) / 6) ** bend, v) * way * (0.45 if zoom and t > zoom else 1)
         return v
 
+    def arms(self, a, side, ahead, walk, t):
+        """Someone who talks with both hands: they rest, talk, point and spread, one after another.
+
+        Only what crosses the height that the lidar looks at counts."""
+        out = []
+        for s in (1, -1):
+            def pose(n):
+                """Height and direction of the upper arm and the forearm, and how busy they are."""
+                r = np.random.default_rng([abs(int(walk.phase[0] * 1e6)), n, s + 1])
+                kind = r.choice(["rest", "talk", "talk", "talk", "side", "front", "point", "high"])
+                if kind == "rest":
+                    return np.array([-1.45, 0.3, -1.4, 0.2, 0.0])
+                if kind == "talk":                   # elbows down, hands in front between waist and chest
+                    return np.array([r.uniform(-1.4, -1.0), r.uniform(0, 0.8), r.uniform(-0.3, 0.6), r.uniform(-0.5, 0.7), 1.0])
+                if kind == "high":
+                    return np.array([-0.6, 0.6, 1.1, 0.4, 0.5])
+                up, way = r.uniform(-0.5, 0.1), {"side": 1.5, "front": 0.1}.get(kind, r.uniform(-0.3, 1.6))
+                return np.array([up, way, up + 0.1, way, 0.3])
+            long, now = 2.2, t + 50 + 0.7 * s        # something else every few seconds, within half a second
+            k = min(1.0, (now % long) / 0.45)
+            u, uw, f, fw, busy = pose(int(now // long) - 1) * (1 - k) + pose(int(now // long)) * k
+            f += busy * 0.25 * math.sin(9 * t + s)
+            fw += busy * 0.35 * math.sin(7 * t + 2 * s)
+            at, z = a + side * 0.20 * s, 0.815 * self.tall_person
+            for up, way, long_, r in ((u, uw, 0.30, 0.05), (f, fw, 0.42, 0.04)):
+                to = (ahead * math.cos(way) + side * s * math.sin(way)) * math.cos(up)
+                for d in np.arange(0, long_ + 0.01, 0.03):
+                    if abs(z + d * math.sin(up) - self.height) < r:
+                        out.append((at + to * d, r))
+                at, z = at + to * long_, z + long_ * math.sin(up)
+        return out
+
     def body(self, walk, t):
         a, b = walk.at(t), walk.at(t + 0.05)
         if a is None:
@@ -150,6 +185,12 @@ class Show:
         # People talk with their hands: now and then an arm reaches well out.
         wave = max(0.0, math.sin(0.7 * t + walk.phase[0]) - 0.4) * 0.8
         arms = [(a + side * (0.27 + 0.5 * wave * (s > 0)) * s + ahead * swing * 0.8 * s, 0.045) for s in (1, -1)]
+        if self.hands and walk is self.walk:
+            if speed <= 0.3:                             # turns a little while talking
+                turn = 0.6 * math.sin(0.35 * t + walk.phase[1])
+                ahead = np.array([math.sin(turn), -math.cos(turn)])
+                side = np.array([-ahead[1], ahead[0]])
+            arms = self.arms(a, side, ahead, walk, t)
         return [(a + side * 0.09, 0.13), (a - side * 0.09, 0.13), *arms]
 
     def turn(self, t, people=True):

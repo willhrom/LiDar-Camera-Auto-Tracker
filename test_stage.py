@@ -226,18 +226,18 @@ class TrackerTest(unittest.TestCase):
 class SenseTest(unittest.TestCase):
     """Cameras that the app knows nothing about."""
 
-    def drive(self, true, late, seconds=25, steps=(0, 12, -20, 28, -8, 34, -30)):
+    def drive(self, true, late, seconds=25, every=0.06, steps=(0, 12, -20, 28, -8, 34, -30)):
         speeds, at, told = camera.Speeds(), [0.0, 0.0], [(0.0, (0, 0))]
-        for n in range(int(seconds / 0.06)):
-            t = n * 0.06
-            if n % 15 == 0:
-                want = (steps[n // 15 % len(steps)],) * 2
+        for n in range(int(seconds / every)):
+            t = n * every
+            if n % round(0.9 / every) == 0:
+                want = (steps[n // round(0.9 / every) % len(steps)],) * 2
                 speeds.told(t, want)
                 told.append((t + late, want))
-            for k in range(12):
+            for k in range(round(every / 0.005)):
                 now = [w for when, w in told if when <= t + k * 0.005][-1]
                 at = [a + true(axis, now[axis], t) * 0.005 for axis, a in enumerate(at)]
-            speeds.saw(t + 0.06, tuple(round(a * camera.UNITS) / camera.UNITS for a in at))
+            speeds.saw(t + every, tuple(round(a * camera.UNITS) / camera.UNITS for a in at))
         return speeds
 
     def close(self, speeds, true, t=1e9):
@@ -254,6 +254,12 @@ class SenseTest(unittest.TestCase):
         self.assertTrue(made.sensed)
         again = camera.Speeds(**json.loads(json.dumps(made.save())))
         self.close(again, true)
+
+    def test_a_slow_computer_senses_as_much(self):
+        true = lambda axis, step, t: camera.PracticeCamera.speed(step) * 0.6
+        quick, slow = (self.drive(true, 0.1, every=every) for every in (0.06, 0.15))
+        self.close(slow, true)
+        self.assertAlmostEqual(slow.moved[0] / quick.moved[0], 1, delta=0.2)
 
     def test_notices_when_the_zoom_changes_the_speeds(self):
         typical = camera.PracticeCamera.speed
@@ -363,6 +369,35 @@ class UpdateTest(unittest.TestCase):
                 self.assertEqual(f.read(), text)
             updates.put(new, place)
         self.assertEqual(sorted(os.listdir(self.box.name)), ["app", "new"])
+
+
+class HandsTest(unittest.TestCase):
+    """What the lidar sees from the left of somebody at (4, 0): a trunk, and arms reaching out."""
+
+    def play(self, arm, turns=60):
+        t = tracker.Tracker()
+        t.background = tracker.Background([20.0] * 500)
+        rng, off = np.random.default_rng(1), []
+        for n in range(turns):
+            points = [(4 - tracker.FRONT + 0.6 * y * y, y) for y in np.arange(-0.2, 0.21, 0.05)]
+            if n > 15:
+                points += arm(n)
+            points = np.array(points) + rng.normal(0, 0.008, (len(points), 2))
+            r = np.hypot(*points.T)
+            t.add(list(zip(np.degrees(np.arctan2(*points.T)) % 360, (r * 1000))), n * 0.1)
+            if n > 15:
+                off.append(np.hypot(*(t.followed.spot - (4, 0))))
+        self.assertEqual(len(t.people), 1)
+        return max(off)
+
+    def test_hands_do_not_pull(self):
+        for name, arm in {
+                "to the side": lambda n: [(3.9, 0.25 + d) for d in np.arange(0, 0.6, 0.06)],
+                "at the lidar": lambda n: [(3.85 - d, 0.18) for d in np.arange(0, 0.6, 0.15)],
+                "waving": lambda n: [(3.6 + 0.2 * math.sin(n), -0.35 - 0.2 * math.cos(n)), (3.6 + 0.2 * math.sin(n), -0.3)],
+        }.items():
+            with self.subTest(name):
+                self.assertLess(self.play(arm), 0.2)
 
 
 class SplitTest(unittest.TestCase):

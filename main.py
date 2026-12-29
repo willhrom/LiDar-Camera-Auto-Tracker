@@ -21,7 +21,7 @@ import share
 import stage
 import updates
 
-VERSION = "1.7"
+VERSION = "1.9"
 UI = os.path.join(getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__))), "ui")
 KINDS = {"html": "text/html", "js": "text/javascript", "css": "text/css"}
 
@@ -197,9 +197,10 @@ def selftest():
         if p and s.at:
             off.append(abs(s.at[0] - s.aim.angles(p.spot)[0]))
         time.sleep(0.05)
+    until(lambda: s.speeds.sensed, 60)       # it depends on how much the speaker walks
     s.close()
     if not s.speeds.sensed or abs(s.speeds.speed(0, 30) / s.camera.speed(30) / s.camera.QUICK - 1) > 0.25:
-        raise SystemExit("The camera's speeds weren't sensed.")
+        raise SystemExit(f"The camera's speeds weren't sensed right: {s.speeds.save()}")
     off.sort()
     if len(off) < 50 or off[len(off) // 2] > 2.5:
         raise SystemExit(f"The camera didn't follow: {off[len(off) // 2] if off else None}")
