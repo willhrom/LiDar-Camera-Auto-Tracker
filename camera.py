@@ -59,7 +59,7 @@ class Camera:
                          urllib.request.HTTPBasicAuthHandler(book)]
         self.opener = urllib.request.build_opener(*handlers)
         self.lock, self.last = threading.Lock(), 0.0
-        self.zoom = None
+        self.zoom, self.zooming = None, 0      # 0 is wide, 1 is tight; and how fast it changes
 
     def _ask(self, command, timeout=1.0):
         url = f"http://{self.host}/cgi-bin/aw_ptz?cmd={urllib.parse.quote(command)}&res=1"
@@ -100,11 +100,20 @@ class Camera:
         pan, tilt = (max(-49, min(49, int(v))) for v in (pan, tilt))
         self._ask(f"#PTS{50 + pan:02d}{50 + tilt:02d}")
 
+    def pull(self, speed):
+        """Zoom in, or out if it's below 0: -49 to 49. It goes on until it's told 0."""
+        speed = max(-49, min(49, int(speed)))
+        self.zooming = speed or self.zooming         # until the stop has arrived
+        self._ask(f"#Z{50 + speed:02d}")
+        self.zooming = speed
+
     def stop(self):
         """Stop, and try hard: a lost stop would leave it turning."""
         for turn in range(4):
             try:
                 self.drive(0, 0)
+                if self.zooming:
+                    self.pull(0)
                 return True
             except CameraError:
                 time.sleep(0.1)
@@ -121,6 +130,7 @@ class PracticeCamera(Camera):
 
     def __init__(self):
         self.host, self.zoom, self.lock = "practice", 0.4, threading.Lock()
+        self.zooming = 0
         self.at, self.rate, self.want = [0.0, 4.0], [0.0, 0.0], [0.0, 0.0]
         self.when = time.monotonic()
 
@@ -145,6 +155,7 @@ class PracticeCamera(Camera):
             for k in (0, 1):
                 self.rate[k] += (self.want[k] - self.rate[k]) * t / 0.08
                 self.at[k] += self.rate[k] * t
+            self.zoom = max(0.0, min(1.0, self.zoom + self.zooming / 49 * 0.4 * t))
             self.when += t
 
     def read(self):
@@ -158,6 +169,12 @@ class PracticeCamera(Camera):
             time.sleep(0.012)
             self._run()
             self.want = [self.QUICK * self.speed(max(-49, min(49, int(v)))) for v in (pan, tilt)]
+
+    def pull(self, speed):
+        with self.lock:
+            time.sleep(0.012)
+            self._run()
+            self.zooming = max(-49, min(49, int(speed)))
 
 
 STEPS = (1, 3, 6, 10, 14, 18, 22, 26, 30, 34, 38, 42)

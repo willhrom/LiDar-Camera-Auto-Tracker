@@ -18,6 +18,13 @@ Get the file for your computer from **Releases**.
 - **Linux:** unpack the `.tar.gz` and open `Stage-Follow`. It needs Chrome, Chromium, Edge or another
   browser. To use the lidar, run `sudo usermod -aG dialout $USER` once, then log out and in.
 
+## Lining up alone, with a phone
+
+In step 4, click **Do this from your phone** and scan the code. The phone has to be on the same network as the
+computer. Then stand on a spot, frame yourself with the arrows and the zoom while you watch a screen that shows the shot,
+and tap **Save this spot**. The phone can also start following and hold. It can't change the rest of the
+setup. If the phone loses its connection, the camera stops turning. While it follows, it keeps following.
+
 ## A computer on two networks
 
 If a computer is on more than one network, step 1 and step 3 show a **Network** choice: one for the other
@@ -86,6 +93,8 @@ If the lidar gets moved, learn the empty stage again and line up again.
   come out close by.
 - Frame a bit wider for someone who walks fast. In simulated shows a 6 ft wide shot kept people in
   the frame far better than a 4 ft one.
+- Zoom with the buttons under **Shot**, or the + and - keys. It also works while the camera follows. The
+  saved spots stay valid.
 - If the shot feels nervous, choose **Calm** under Shot. It then trails a bit more. **Tight** stays closest.
 - Turning the camera with a Panasonic controller while it follows makes the two fight. Press the
   space bar first.

@@ -51,6 +51,9 @@ summary { color: var(--soft); font-size: 13px; padding: 2px 0; } summary:hover {
 #padSpeed { grid-area: 1 / 4 / 4 / 5; margin-left: 14px; display: grid; align-content: center; gap: 4px; color: var(--soft); font-size: 13px; }
 .choice.two { grid-template-columns: 1fr 1fr; } #boxed { display: grid; gap: 10px; }
 #placeLabel, #size label { font-size: 13px; color: var(--soft); } #size { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; } #size input { margin-top: 4px; }
+#code { border-radius: 8px; justify-self: start; }
+.body > .zoom, .zoom { display: grid; grid-template-columns: 1fr 64px 64px; gap: 4px; align-items: center; font-size: 13px; color: var(--soft); }
+.zoom button { height: 34px; padding: 0; display: grid; place-items: center; color: var(--text); touch-action: none; } .zoom svg { width: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 #spots { list-style: none; margin: 0; padding: 0; } #spots li { display: flex; justify-content: space-between; align-items: center; padding: 1px 0; }
 #spots button { padding: 4px 0 4px 12px; background: none; color: var(--soft); font-size: 13px; } #spots button:hover { color: var(--text); }
 

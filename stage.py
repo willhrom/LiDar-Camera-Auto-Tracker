@@ -55,10 +55,11 @@ class Stage:
         self.spots, self.aim = [], None
         self.operator, self.following = aim.Operator(), False
         self.nudge, self.nudge_until = (0, 0), 0.0
+        self.pull, self.pull_until = 0, 0.0  # zooming by hand
         self.trail = collections.deque(maxlen=12)
         self.closing = threading.Event()
         self.camera_note = ""
-        self.networks = {"camera": "", "lidar": ""}      # which to use for what. "" is up to the system
+        self.networks = {"camera": "", "lidar": "", "phone": ""}      # which to use for what. "" is up to the system
         self.sender = None                   # offers this computer's lidar to another one
         self.source, self.sharing = "", False    # what was used last time
         self._load()
@@ -337,7 +338,7 @@ class Stage:
             for end in (self.sender, self.lidar):
                 if isinstance(end, (share.Sender, share.RemoteLidar)):
                     end.use(name)
-        elif self.camera and self.host != PRACTICE:
+        elif use == "camera" and self.camera and self.host != PRACTICE:
             self.camera.network = name
             try:
                 self.camera.read()
@@ -393,6 +394,12 @@ class Stage:
             self.following = False
             self.nudge = (max(-49, min(49, int(pan))), max(-49, min(49, int(tilt))))
             self.nudge_until = time.monotonic() + 0.6
+
+    def zoom(self, speed):
+        """Zoom for as long as this keeps being called. It may go on while following."""
+        if self.measuring is None:
+            self.pull = max(-49, min(49, int(speed)))
+            self.pull_until = time.monotonic() + 0.6
 
     def mark(self):
         """Save where the followed person stands together with where the camera points."""
@@ -505,12 +512,15 @@ class Stage:
                         self.speeds.told(time.monotonic(), want)
                     box.drive(*want)
                     sent, sent_when = want, time.monotonic()
+                pull = self.pull if now < self.pull_until else 0
+                if pull != box.zooming:
+                    box.pull(pull)
                 if any(want) and now - kept > 30:    # what was sensed is worth keeping
                     kept = now
                     threading.Thread(target=self.save, daemon=True).start()
                 if failed:
                     failed, self.camera_note = 0, ""
-                time.sleep(max(0.0, 0.055 - (time.monotonic() - before)) if following or any(want) else 0.12)
+                time.sleep(max(0.0, 0.055 - (time.monotonic() - before)) if following or any(want) or pull else 0.12)
             except camera.CameraError as e:
                 failed += 1
                 sent = None                          # say it again as soon as it answers
@@ -601,6 +611,7 @@ class Stage:
                 "camera": {"host": self.host, "user": self.login[0], "on": self.camera is not None,
                            "via": net.through(self.camera.ours) if self.camera else "",
                            "at": self.at and [round(v, 2) for v in self.at], "trouble": self.camera_note,
+                           "zoom": self.camera and self.camera.zoom is not None and round(self.camera.zoom, 2),
                            "sensed": self.speeds.sensed, "delay": round(self.speeds.delay, 2), "measuring": self.measuring},
                 "spots": [[round(v, 2) for v in p] for p in self.spots], "shot": shot,
                 "error": self.aim and round(self.aim.error, 2),

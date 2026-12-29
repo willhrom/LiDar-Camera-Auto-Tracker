@@ -17,11 +17,12 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import lidar
+import phone
 import share
 import stage
 import updates
 
-VERSION = "1.10"
+VERSION = "1.12"
 UI = os.path.join(getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__))), "ui")
 KINDS = {"html": "text/html", "js": "text/javascript", "css": "text/css"}
 
@@ -36,6 +37,7 @@ class Server(ThreadingHTTPServer):
         self.address = f"127.0.0.1:{self.server_port}"
         self.url = f"http://{self.address}/?k={self.key}"
         self.windows, self.last_window, self.guard = 0, None, threading.Lock()
+        self.phone = None                    # a remote for a phone, while that is on
 
     def handle_error(self, request, client_address):
         pass                                 # a window that closes mid-reply is normal
@@ -66,6 +68,19 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(403)
         return False
 
+    def phone(self, on):
+        """Turn the remote for a phone on or off."""
+        server = self.server
+        with server.guard:
+            old, server.phone = server.phone, None
+            if old:
+                old.close()
+            if on:
+                try:
+                    server.phone = phone.Phone(server.show, PhoneHandler)
+                except OSError:
+                    raise stage.UserError("Couldn't start the phone remote.") from None
+
     def do_GET(self):
         name = urllib.parse.urlsplit(self.path).path.lstrip("/")
         if name in ("app.js", "style.css"):          # nothing secret in these
@@ -78,6 +93,8 @@ class Handler(BaseHTTPRequestHandler):
             self.file("index.html")
         elif self.where == "/events":
             self.events()
+        elif self.where == "/code" and self.server.phone:
+            self.reply(200, self.server.phone.code(), "image/svg+xml")
         elif self.where == "/ports":
             found = share.find(self.server.show.networks["lidar"])
             names = [name for name, *_ in found]     # one that is on both networks shows up twice
@@ -103,7 +120,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             shown, beat = None, time.monotonic()
             while not server.show.closing.is_set():
-                state = json.dumps({**server.show.state(), "app": server.updater.state()})
+                state = json.dumps({**server.show.state(), "app": server.updater.state(),
+                                    "phone": remote.state() if (remote := server.phone) else None})
                 if state != shown or time.monotonic() - beat > 1:
                     shown, beat = state, time.monotonic()
                     self.wfile.write(f"data: {state}\n\n".encode())
@@ -136,9 +154,11 @@ class Handler(BaseHTTPRequestHandler):
         s = self.server.show
         jobs = {"/connect": lambda port: s.connect(port), "/disconnect": s.disconnect, "/share": s.share, "/network": s.network,
                 "/learn": s.learn, "/camera": s.connect_camera, "/measure": s.measure,
-                "/move": s.move, "/mark": s.mark, "/unmark": s.unmark, "/start": s.start,
-                "/hold": s.hold, "/feel": s.feel, "/areas": s.areas, "/shape": s.shape, "/walk": s.walk, "/person": s.follow_person, "/look": self.server.updater.look, "/update": self.update}
-        job = jobs.get(self.where)
+                "/move": s.move, "/zoom": s.zoom, "/mark": s.mark, "/unmark": s.unmark, "/start": s.start,
+                "/hold": s.hold, "/feel": s.feel, "/areas": s.areas, "/shape": s.shape, "/walk": s.walk, "/person": s.follow_person, "/phone": self.phone, "/look": self.server.updater.look, "/update": self.update}
+        self.run(jobs.get(self.where), size)
+
+    def run(self, job, size):
         try:
             args = json.loads(self.rfile.read(size) or b"{}")
             if not job or not isinstance(args, dict):
@@ -149,6 +169,64 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(400, json.dumps({"error": str(e)}).encode())
         except (TypeError, ValueError, KeyError):
             self.reply(400, json.dumps({"error": "That didn't make sense."}).encode())
+
+
+class PhoneHandler(Handler):
+    """The few things that a phone may do."""
+
+    def allowed(self):
+        parts = urllib.parse.urlsplit(self.path)
+        self.where = parts.path
+        key = dict(urllib.parse.parse_qsl(parts.query)).get("k") or self.headers.get("X-Key", "")
+        if self.server.fits(self.connection, self.headers.get("Host")) \
+                and secrets.compare_digest(key.encode(), self.server.key.encode()):
+            return True
+        self.reply(403, b"Scan the code in Stage Follow again.", "text/plain")
+        return False
+
+    def do_GET(self):
+        if not self.allowed():
+            return
+        if self.where == "/":
+            self.file("phone.html")
+        elif self.where == "/events":
+            self.events()
+        else:
+            self.reply(404)
+
+    def events(self):
+        server = self.server
+        self.close_connection = True
+        self.connection.settimeout(5)
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        with server.guard:
+            server.seen += 1
+        try:
+            shown, beat = None, 0.0
+            while not server.wait(0.15):
+                news = server.news()
+                if news != shown or time.monotonic() - beat > 1:
+                    shown, beat = news, time.monotonic()
+                    self.wfile.write(f"data: {news}\n\n".encode())
+        except OSError:
+            pass
+        finally:
+            with server.guard:
+                server.seen -= 1
+
+    def do_POST(self):
+        if not self.allowed():
+            return
+        size = int(self.headers.get("Content-Length") or 0)
+        if size > 2000:
+            self.close_connection = True
+            return self.reply(413)
+        s = self.server.show
+        self.run({"/move": s.move, "/zoom": s.zoom, "/mark": s.mark, "/unmark": s.unmark, "/start": s.start,
+                  "/hold": s.hold}.get(self.where), size)
 
 
 def updater():

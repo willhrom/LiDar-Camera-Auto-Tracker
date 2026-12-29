@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="color-scheme" content="dark"><meta name="theme-color" content="#0d0f11">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Stage Follow remote</title>
+<style>
+:root { color-scheme: dark; --house: #0d0f11; --raise: #23282d; --press: #46515b; --text: #eceff1; --soft: #9aa3ab; --go: #46d48a; --wait: #f2b544; --alarm: #ff7d6b; }
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; } [hidden] { display: none !important; }
+html { overscroll-behavior: none; }
+body { margin: 0; min-height: 100dvh; background: var(--house); color: var(--text); font: 16px/1.4 -apple-system, Roboto, "Segoe UI", sans-serif;
+  display: flex; flex-direction: column; gap: 14px; max-width: 460px; margin: 0 auto; padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: manipulation; }
+button { font: inherit; font-weight: 600; color: var(--text); background: var(--raise); border: 0; border-radius: 14px; padding: 0; }
+button:active:not(:disabled), button.down { background: var(--press); } button:disabled { opacity: .4; }
+#top { display: grid; grid-template-columns: 1fr 112px; gap: 14px; align-items: center; min-height: 92px; }
+#status { font-size: 21px; line-height: 1.25; font-weight: 600; } #note { color: var(--soft); font-size: 14px; margin-top: 4px; } #note.warn { color: var(--alarm); } #note.good { color: var(--go); }
+[data-state=follow] #status { color: var(--go); } [data-state=wait] #status { color: var(--wait); } [data-state=alarm] #status { color: var(--alarm); }
+#map { width: 112px; height: 92px; }
+#pad { flex: 1; min-height: 250px; max-height: 400px; display: grid; grid-template: repeat(3, 1fr) / repeat(3, 1fr); gap: 8px; }
+#pad button { display: grid; place-items: center; touch-action: none; } #pad svg, #zoom svg { width: 38px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+#up { grid-area: 1 / 1 / 2 / 4; } #left { grid-area: 2 / 1; } #right { grid-area: 2 / 3; } #down { grid-area: 3 / 1 / 4 / 4; }
+#speed { grid-area: 2 / 2; font-size: 15px; } #speed small { display: block; color: var(--soft); font-weight: 400; font-size: 12px; }
+#zoom { display: grid; grid-template-columns: 1fr 84px 1fr; gap: 8px; align-items: center; text-align: center; color: var(--soft); font-size: 13px; } #zoom button { height: 60px; display: grid; place-items: center; touch-action: none; } #zoom #zoomNow { display: block; color: var(--text); font-size: 17px; font-weight: 600; }
+#mark { height: 84px; font-size: 22px; background: var(--text); color: var(--house); } #mark:active:not(:disabled) { background: #c3cad0; }
+#more { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; } #more button { height: 56px; }
+#go { color: var(--go); } body[data-on] #zoom { order: 9; } body[data-on] #more { grid-template-columns: 1fr; flex: 1; } body[data-on] #go { height: auto; min-height: 220px; font-size: 34px; background: var(--text); color: var(--house); }
+@media (max-height: 680px) { body { gap: 9px; } #top { min-height: 72px; } #status { font-size: 18px; } #pad { min-height: 176px; } #zoom button { height: 46px; } #mark { height: 60px; } #more button { height: 46px; } }
+</style>
+</head>
+<body>
+<div id="top"><div><div id="status" role="status">Connecting…</div><div id="note"></div></div><canvas id="map" aria-label="The stage from above, with the saved spots and you"></canvas></div>
+<div id="pad" aria-label="Turn the camera">
+  <button id="up" data-way="0,1" aria-label="Tilt up"><svg viewBox="0 0 20 20"><path d="M4 13l6-6 6 6"/></svg></button>
+  <button id="left" data-way="-1,0" aria-label="Pan left"><svg viewBox="0 0 20 20"><path d="M13 4l-6 6 6 6"/></svg></button>
+  <button id="speed"><span><small>Speed</small><span id="speedName">Normal</span></span></button>
+  <button id="right" data-way="1,0" aria-label="Pan right"><svg viewBox="0 0 20 20"><path d="M7 4l6 6-6 6"/></svg></button>
+  <button id="down" data-way="0,-1" aria-label="Tilt down"><svg viewBox="0 0 20 20"><path d="M4 7l6 6 6-6"/></svg></button>
+</div>
+<div id="zoom" aria-label="Zoom"><button data-zoom="-1" aria-label="Zoom out"><svg viewBox="0 0 20 20"><path d="M4 10h12"/></svg></button><span>Zoom<span id="zoomNow"></span></span><button data-zoom="1" aria-label="Zoom in"><svg viewBox="0 0 20 20"><path d="M4 10h12M10 4v12"/></svg></button></div>
+<button id="mark">Save this spot</button>
+<div id="more"><button id="unmark">Remove last spot</button><button id="go">Follow</button></div>
+<script>
+"use strict";
+const $ = id => document.getElementById(id), key = new URLSearchParams(location.search).get("k");
+let s = null, said = "", kind = "", until = 0, heard = 0;
+async function ask(path, args = {}) {
+  let r; try { r = await fetch(path, { method: "POST", headers: { "X-Key": key }, body: JSON.stringify(args) }); } catch { tell("No connection to the computer.", "warn"); return false; }
+  if (!r.ok) tell((await r.json().catch(() => ({}))).error || "That didn't work.", "warn"); return r.ok;
+}
+function tell(text, how) { said = text; kind = how; until = Date.now() + 5000; show(); }
+
+/* Turning: say so again and again while a finger is down. The camera stops by itself if that ends. */
+const SPEEDS = [["Slow", 9], ["Normal", 20], ["Fast", 34]]; let pace = 1, turning = null, held = null;
+$("speed").onclick = () => { pace = (pace + 1) % 3; $("speedName").textContent = SPEEDS[pace][0]; };
+function stop() { if (!turning) return; clearInterval(turning); turning = null; held.classList.remove("down"); held.dataset.zoom ? ask("/zoom", { speed: 0 }) : ask("/move", { pan: 0, tilt: 0 }); }
+document.querySelectorAll("[data-way], [data-zoom]").forEach(b => {
+  b.onpointerdown = e => { e.preventDefault(); stop(); b.setPointerCapture(e.pointerId); held = b; b.classList.add("down"); const go = () => { if (b.dataset.zoom) return ask("/zoom", { speed: b.dataset.zoom * SPEEDS[pace][1] }); const [x, y] = b.dataset.way.split(","); ask("/move", { pan: x * SPEEDS[pace][1], tilt: y * SPEEDS[pace][1] }); }; go(); turning = setInterval(go, 200); };
+  b.onpointerup = b.onpointercancel = b.onlostpointercapture = stop;
+});
+addEventListener("contextmenu", e => e.preventDefault()); addEventListener("blur", stop); document.addEventListener("visibilitychange", () => document.hidden ? stop() : listen());
+let saving = false;
+$("mark").onclick = async () => { saving = true; show(); const before = s.spots.length, ok = await ask("/mark"); saving = false; if (ok) { navigator.vibrate?.(60); tell(before + 1 < 3 ? `Spot ${before + 1} saved. ${2 - before} more to go.` : `Spot ${before + 1} saved.`, "good"); } show(); };
+$("unmark").onclick = () => ask("/unmark", { number: s.spots.length - 1 });
+$("go").onclick = () => ask(s.following ? "/hold" : "/start");
+
+function show() {
+  const quiet = Date.now() - heard > 3000, p = s?.people.find(p => p.target), loud = Date.now() < until;
+  $("note").textContent = loud ? said : s && !quiet ? s.note : ""; $("note").className = loud ? kind : s?.warn ? "warn" : "";
+  if (!s || quiet) { document.body.dataset.state = "alarm"; $("status").textContent = s ? "No connection to the computer" : "Connecting…"; $("mark").disabled = true; return; }
+  const n = s.spots.length, missing = !s.lidar ? "The lidar isn't connected" : !s.learned ? "Learn the empty stage first" : !s.camera ? "Connect the camera first" : s.trouble ? "The camera isn't answering" : "", there = p && !p.hidden;
+  $("status").textContent = s.following ? (missing || (there ? "Following you" : "Lost you. Holding the shot.")) : missing || (!there ? "Step onto the stage" : n < 3 ? `Stand still, frame yourself, save. ${n} of 3` : `${n} spots saved`);
+  document.body.dataset.state = missing ? "alarm" : s.following ? (there ? "follow" : "wait") : "";
+  document.body.toggleAttribute("data-on", s.following);
+  $("pad").hidden = $("mark").hidden = $("unmark").hidden = s.following; if (s.following && held?.dataset.way) stop(); $("zoomNow").textContent = typeof s.zoom === "number" ? `${Math.round(s.zoom * 100)}%` : "";
+  document.querySelectorAll("#pad button, #zoom button").forEach(b => b.disabled = !s.camera);
+  $("mark").disabled = !!missing || !there || saving; $("mark").textContent = saving ? "Saving…" : "Save this spot"; $("unmark").disabled = !n;
+  $("go").textContent = s.following ? "Hold" : "Follow"; $("go").disabled = !s.following && (!!missing || !s.lined);
+  draw(p);
+}
+function draw(me) {
+  const c = $("map"), d = devicePixelRatio || 1, w = 112, h = 92; c.width = w * d; c.height = h * d; const g = c.getContext("2d"); g.scale(d, d);
+  const xs = s.zone.map(p => p[0]), ys = s.zone.map(p => p[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys), k = Math.min((w - 8) / (x1 - x0), (h - 8) / (y1 - y0));
+  const px = (x, y) => [w / 2 + (x - (x0 + x1) / 2) * k, h / 2 - (y - (y0 + y1) / 2) * k];
+  g.beginPath(); s.zone.forEach((p, i) => i ? g.lineTo(...px(...p)) : g.moveTo(...px(...p))); g.closePath(); g.fillStyle = "#1a1e22"; g.fill(); g.strokeStyle = "#3a424a"; g.stroke();
+  g.fillStyle = "#6d7882"; for (const p of s.spots) { g.beginPath(); g.arc(...px(p[0], p[1]), 4, 0, 7); g.fill(); }
+  if (me) { g.fillStyle = s.following ? "#46d48a" : "#fff"; g.beginPath(); g.arc(...px(me.x, me.y), 5, 0, 7); g.fill(); }
+}
+let events = null;
+function listen() { events?.close(); events = new EventSource(`/events?k=${key}`); events.onmessage = e => { heard = Date.now(); s = JSON.parse(e.data); show(); }; events.onerror = () => { if (events.readyState === 2) setTimeout(listen, 1500); }; }
+listen(); setInterval(show, 1000);
+</script>
+</body>
+</html>

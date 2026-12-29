@@ -10,6 +10,7 @@ import threading
 import time
 import unittest
 import urllib.error
+import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from unittest import mock
 from urllib.parse import parse_qs, urlsplit
@@ -18,8 +19,10 @@ import numpy as np
 
 import aim
 import camera
+import main
 import net
 import outline
+import phone
 import practice
 import share
 import stage
@@ -49,6 +52,9 @@ class FakeUE150(BaseHTTPRequestHandler):
         elif m := re.fullmatch(r"#PTS(\d\d)(\d\d)", c):
             self.sim.drive(int(m[1]) - 50, int(m[2]) - 50)
             text = "pTS" + m[1] + m[2]
+        elif m := re.fullmatch(r"#Z(\d\d)", c):
+            self.sim.pull(int(m[1]) - 50)
+            text = "zS" + m[1]
         else:
             text = "eR1:" + c[1:]
         body = text.encode()
@@ -82,6 +88,27 @@ class CameraTest(unittest.TestCase):
         self.assertEqual([c for _, c in self.server.RequestHandlerClass.asked][1:3], ["#PTS8020", "#PTS5050"])
         when = [t for t, _ in FakeUE150.asked]
         self.assertGreater(min(np.diff(when)), 0.040)
+
+    def test_zooms_and_never_leaves_it_zooming(self):
+        self.box.pull(30)
+        self.assertEqual(FakeUE150.asked[-1][1], "#Z80")
+        self.box.stop()
+        self.assertEqual([c for _, c in FakeUE150.asked[-2:]], ["#PTS5050", "#Z50"])
+        self.assertEqual((self.sim_zooming(), self.box.zooming), (0, 0))
+
+    def sim_zooming(self):
+        return FakeUE150.sim.zooming
+
+    def test_the_stage_stops_zooming_by_itself(self):
+        show = stage.Stage(remember=False)
+        self.addCleanup(show.close)
+        show.connect_camera(f"127.0.0.1:{self.server.server_port}")
+        show.zoom(-20)
+        time.sleep(0.4)
+        self.assertEqual(self.sim_zooming(), -20)
+        time.sleep(0.8)                              # nobody says so any more: a lost phone
+        self.assertEqual(self.sim_zooming(), 0)
+        self.assertEqual(sum(c.startswith("#Z") for _, c in FakeUE150.asked), 2)
 
     def test_says_what_is_wrong(self):
         FakeUE150.standby = True
@@ -327,6 +354,35 @@ class NetworkTest(unittest.TestCase):
                 except ConnectionError:
                     said = b""
                 self.assertEqual(said.startswith(b"stage"), hello)
+
+
+class PhoneTest(unittest.TestCase):
+    def test_a_phone_can_frame_but_not_change_the_setup(self):
+        show = stage.Stage(remember=False)
+        self.addCleanup(show.close)
+        there = [net.Network("lo", "Wi-Fi", "127.0.0.1", "255.0.0.0")]
+        with mock.patch.object(net, "networks", lambda: there):
+            remote = phone.Phone(show, main.PhoneHandler)
+            self.addCleanup(remote.close)
+            base, key = remote.url().split("/?k=")
+
+            def ask(path, data=None, key=key):
+                r = urllib.request.Request(base + path, data, {"X-Key": key})
+                try:
+                    return urllib.request.build_opener(urllib.request.ProxyHandler({})).open(r, timeout=5).status
+                except urllib.error.HTTPError as e:
+                    return e.code
+            self.assertEqual(ask("/"), 200)
+            self.assertEqual(ask("/", key="guess"), 403)
+            self.assertEqual(ask("/move", b'{"pan": 5, "tilt": 0}'), 200)
+            self.assertEqual(show.nudge, (5, 0))
+            self.assertEqual(ask("/mark", b"{}"), 400)           # no camera yet, and it says so
+            for path in ("/camera", "/disconnect", "/network", "/update", "/areas"):
+                self.assertEqual(ask(path, b"{}"), 404)
+            self.assertIn(b"<svg", remote.code())
+            show.networks["phone"] = "en9"                       # chosen, but not there
+            self.assertIsNone(remote.url())
+            self.assertEqual(ask("/"), 403)
 
 
 class OutlineTest(unittest.TestCase):

@@ -48,15 +48,16 @@ $("practiceCamera").onclick = async () => { if (await ask("/camera", { host: "pr
 $("change").onclick = () => { changing = true; show(); $("host").focus(); };
 $("measure").onclick = () => ask("/measure");
 $("mark").onclick = async () => { $("mark").disabled = true; await ask("/mark"); };
+$("phoneOn").onclick = () => ask("/phone", { on: true }); $("phoneOff").onclick = () => ask("/phone", { on: false });
 $("unmark").onclick = () => ask("/unmark");
 $("go").onclick = toggle;
 function toggle() { ask(s?.following ? "/hold" : "/start"); }
 
-for (const use of ["camera", "lidar"]) $(use + "Network").onchange = e => { e.target.blur(); ask("/network", { use, name: e.target.value }); };
+for (const use of ["camera", "lidar", "phone"]) $(use + "Network").onchange = e => { e.target.blur(); ask("/network", { use, name: e.target.value }); };
 let netsShown = "";
 function networks() {
   const text = JSON.stringify([s.networks, s.network]); if (text === netsShown || /Network$/.test(document.activeElement.id)) return; netsShown = text;
-  for (const use of ["camera", "lidar"]) {
+  for (const use of ["camera", "lidar", "phone"]) {
     const now = s.network[use], list = s.networks.map(n => new Option(`${n.label} (${n.address})`, n.id));
     if (now && !s.networks.some(n => n.id === now)) list.push(new Option(`${s.chosen[use]} (not connected)`, now));
     $(use + "Network").replaceChildren(new Option("Automatic", ""), ...list); $(use + "Network").value = now;
@@ -73,10 +74,13 @@ function labels() {
 }
 
 /* Turning by hand: say so again and again while a button is down, or the camera stops. */
-let turning = null;
-function turn(way) { stopTurn(); const send = () => ask("/move", { pan: way[0] * $("pace").value, tilt: way[1] * $("pace").value }); send(); turning = setInterval(send, 200); }
-function stopTurn() { if (turning) { clearInterval(turning); turning = null; ask("/move", { pan: 0, tilt: 0 }); } }
+let turning = null, stopping = null;
+function pull(way) { stopTurn(); const send = () => ask("/zoom", { speed: way * 24 }); stopping = () => ask("/zoom", { speed: 0 }); send(); turning = setInterval(send, 200); }
+function turn(way) { stopTurn(); const send = () => ask("/move", { pan: way[0] * $("pace").value, tilt: way[1] * $("pace").value }); stopping = () => ask("/move", { pan: 0, tilt: 0 }); send(); turning = setInterval(send, 200); }
+function stopTurn() { if (turning) { clearInterval(turning); turning = null; stopping(); } }
 document.querySelectorAll("[data-way]").forEach(b => { b.onpointerdown = e => { b.setPointerCapture(e.pointerId); turn(b.dataset.way.split(",").map(Number)); }; b.onpointerup = b.onpointercancel = stopTurn; });
+document.querySelectorAll("[data-zoom]").forEach(b => { b.onpointerdown = e => { b.setPointerCapture(e.pointerId); pull(+b.dataset.zoom); }; b.onpointerup = b.onpointercancel = stopTurn; });
+const zooms = { Equal: 1, NumpadAdd: 1, Minus: -1, NumpadSubtract: -1 };
 const arrows = { ArrowUp: [0, 1], ArrowDown: [0, -1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
 addEventListener("keydown", e => {
   const at = document.activeElement, slider = at.type === "range";       // Space must always work, except where one types
@@ -84,9 +88,10 @@ addEventListener("keydown", e => {
   if (slider && arrows[e.key]) return;
   if (e.code === "Space") { e.preventDefault(); if (!e.repeat && (s?.following || !$("go").disabled)) toggle(); }
   else if (e.key === "Escape") ask("/hold");
+  else if (zooms[e.code] && s?.camera.on && !e.metaKey && !e.ctrlKey) { e.preventDefault(); if (!e.repeat) pull(zooms[e.code]); }
   else if (arrows[e.key] && s?.camera.on) { e.preventDefault(); if (!e.repeat) turn(arrows[e.key]); }
 });
-addEventListener("keyup", e => { if (arrows[e.key]) stopTurn(); }); addEventListener("blur", stopTurn);
+addEventListener("keyup", e => { if (arrows[e.key] || zooms[e.code]) stopTurn(); }); addEventListener("blur", stopTurn);
 
 /* ---- what the state means ---- */
 let spotsShown = "";
@@ -123,6 +128,13 @@ function show() {
   sum("lineSum", s.spots.length ? `${s.spots.length} ${s.spots.length > 1 ? "spots" : "spot"}` : "");
   $("pad").hidden = !c.on; $("mark").disabled = !c.on || !target || target.hidden || c.measuring !== null; $("mark").classList.toggle("again", lined && s.spots.length > 5);
   $("markHelp").textContent = !c.on ? "Connect the camera first." : !target ? "Waiting for someone to stand on the stage." : s.spots.length < 3 ? `${3 - s.spots.length} more to go before it can follow.` : s.spots.length < 4 ? "It can follow now. A fourth spot makes it more accurate." : "";
+  document.querySelectorAll(".zoom").forEach(e => e.hidden = !c.on); document.querySelectorAll(".zoomNow").forEach(e => e.textContent = typeof c.zoom === "number" ? `${Math.round(c.zoom * 100)}%` : "");
+  const f = s.phone; $("phoneOn").hidden = !!f; $("phoneBox").hidden = !f; $("phoneNet").hidden = !several && !s.network.phone;
+  if (f) {
+    $("phoneSeen").textContent = f.seen ? "Your phone is connected." : f.url ? "Scan this with your phone's camera." : "This computer isn't on that network."; $("code").hidden = !!f.seen || !f.url;
+    if (f.url && $("code").dataset.url !== f.url) { $("code").dataset.url = f.url; $("code").src = `/code?k=${key}&v=${encodeURIComponent(f.url)}`; }
+    $("phoneHelp").textContent = f.seen ? "" : f.url ? "The phone has to be on the same network as this computer. Keep the code to yourself: it controls the camera." : "";
+  }
   const text = JSON.stringify(s.spots);
   if (text !== spotsShown) { spotsShown = text; $("spots").replaceChildren(...s.spots.map((p, k) => { const li = document.createElement("li"), b = document.createElement("button"); li.textContent = `Spot ${k + 1}`; b.textContent = "Remove"; b.ariaLabel = `Remove spot ${k + 1}`; b.onclick = () => ask("/unmark", { number: k }); li.append(b); return li; })); }
   $("unmark").hidden = s.spots.length < 2;

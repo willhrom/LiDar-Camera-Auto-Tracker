@@ -93,6 +93,15 @@
         <button data-way="0,-1" aria-label="Tilt down"><svg viewBox="0 0 20 20"><path d="M4 7l6 6 6-6"/></svg></button>
         <label id="padSpeed">Turning speed<input type="range" id="pace" min="8" max="36" value="22"></label>
       </div>
+      <div class="zoom"><span>Zoom <span class="zoomNow"></span></span><button data-zoom="-1" aria-label="Zoom out"><svg viewBox="0 0 20 20"><path d="M4 10h12"/></svg></button><button data-zoom="1" aria-label="Zoom in"><svg viewBox="0 0 20 20"><path d="M4 10h12M10 4v12"/></svg></button></div>
+      <button id="phoneOn">Do this from your phone</button>
+      <div id="phoneBox" hidden>
+        <p id="phoneSeen"></p>
+        <img id="code" alt="Code to scan with your phone's camera" width="190" height="190">
+        <div class="net" id="phoneNet" hidden><label for="phoneNetwork">Network your phone is on</label><select id="phoneNetwork"></select></div>
+        <p class="help" id="phoneHelp"></p>
+        <button id="phoneOff" class="quiet">Turn the phone remote off</button>
+      </div>
       <button id="mark" class="main">Save this spot</button>
       <p class="help" id="markHelp"></p>
       <ol id="spots"></ol>
@@ -102,6 +111,7 @@
 
   <section id="shotStep">
     <h2 id="shotTitle">Shot</h2>
+    <div class="zoom" id="shotZoom"><span>Zoom <span class="zoomNow"></span></span><button data-zoom="-1" aria-label="Zoom out"><svg viewBox="0 0 20 20"><path d="M4 10h12"/></svg></button><button data-zoom="1" aria-label="Zoom in"><svg viewBox="0 0 20 20"><path d="M4 10h12M10 4v12"/></svg></button></div>
     <div id="presets" class="choice" role="group" aria-labelledby="shotTitle">
       <button data-feel="0.15,0.3,0.04">Tight</button><button data-feel="0.35,0.35,0.04">Natural</button><button data-feel="0.4,0.6,0.1">Calm</button>
     </div>
