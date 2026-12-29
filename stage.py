@@ -12,6 +12,7 @@ import numpy as np
 import aim
 import camera
 import lidar
+import net
 import outline
 import practice
 import share
@@ -57,7 +58,7 @@ class Stage:
         self.trail = collections.deque(maxlen=12)
         self.closing = threading.Event()
         self.camera_note = ""
-        self.shown_at = []
+        self.networks = {"camera": "", "lidar": ""}      # which to use for what. "" is up to the system
         self.sender = None                   # offers this computer's lidar to another one
         self.source, self.sharing = "", False    # what was used last time
         self._load()
@@ -90,6 +91,7 @@ class Stage:
             self.spots = [tuple(p) for p in s["spots"]]
             self.host, self.login = s["host"], s["login"]
             self.source, self.sharing = s.get("source", ""), s.get("sharing", False)
+            self.networks.update({k: str(v) for k, v in s.get("networks", {}).items() if k in self.networks})
             self.speeds = camera.Speeds(**s["speeds"])
             if s["feel"] != [0.35, 0.6, 0.18]:       # how 1.1 was set. Nobody chose that
                 self.operator.slack, self.operator.ease, self.operator.lead = s["feel"]
@@ -107,7 +109,7 @@ class Stage:
             s = {"zone": t.zone, "ignore": t.ignore, "spots": self.spots, "host": self.host,
                  "login": self.login, "speeds": self.speeds.save(), "feel": [o.slack, o.ease, o.lead],
                  "aim": self.aim and self.aim.save(), "source": self.source, "sharing": self.sharing,
-                 "shaped": self.shaped,
+                 "shaped": self.shaped, "networks": self.networks,
                  "empty": t.background and [None if math.isinf(v) else round(v, 3)
                                             for v in t.background.far.tolist()]}
         try:
@@ -134,7 +136,7 @@ class Stage:
     def _open(self, port):
         try:
             source = practice.PracticeLidar() if port == PRACTICE \
-                else share.RemoteLidar(port[4:]) if port.startswith("net:") else lidar.Lidar(port)
+                else share.RemoteLidar(port[4:], network=self.networks["lidar"]) if port.startswith("net:") else lidar.Lidar(port)
         except lidar.LidarError as e:
             raise UserError(str(e)) from None
         source.listener = self._turned
@@ -209,10 +211,9 @@ class Stage:
             if isinstance(self.lidar, practice.PracticeLidar):
                 self.lidar.empty = empty
         try:
-            self.sender = share.Sender(news, clear)
+            self.sender = share.Sender(news, clear, network=self.networks["lidar"])
         except OSError:
             raise UserError("Couldn't start sending. Is Stage Follow open twice?") from None
-        self.shown_at = [a for a, _ in share.addresses()]
         self.sharing = True
         self.save()
 
@@ -321,10 +322,34 @@ class Stage:
 
     # ---- the camera ----
 
+    def network(self, use, name=""):
+        """Keep the camera or the other computer to one of this computer's networks."""
+        if use not in self.networks:
+            raise UserError("There is no such connection.")
+        if self.following:
+            raise UserError("Press Hold first.")
+        if name and name not in [n.id for n in net.networks()]:
+            raise UserError("That network isn't connected any more.")
+        self.networks[use] = str(name)
+        self.save()
+        self.say("")
+        if use == "lidar":
+            for end in (self.sender, self.lidar):
+                if isinstance(end, (share.Sender, share.RemoteLidar)):
+                    end.use(name)
+        elif self.camera and self.host != PRACTICE:
+            self.camera.network = name
+            try:
+                self.camera.read()
+                self.camera_note = ""
+            except camera.CameraError as e:
+                raise UserError(str(e)) from None
+
     def connect_camera(self, host, user="", password=""):
         self.hold()
         try:
-            new = camera.PracticeCamera() if host == PRACTICE else camera.Camera(host, user, password)
+            new = camera.PracticeCamera() if host == PRACTICE else camera.Camera(
+                host, user, password, self.networks["camera"])
             at = new.read()
         except camera.CameraError as e:
             raise UserError(str(e)) from None
@@ -556,9 +581,14 @@ class Stage:
                         "ray": self._ray()}
             return {
                 "lidar": s and {"port": s.port, "status": s.status, "info": s.info, "message": s.message,
-                                "remote": getattr(s, "name", None), "practice": self.pretend},
+                                "remote": getattr(s, "name", None), "practice": self.pretend,
+                                "via": net.through(getattr(s, "ours", ""))},
+                "networks": [{"id": n.id, "label": n.label, "address": n.address} for n in net.networks()],
+                "network": self.networks, "overlap": net.overlap(),
+                "chosen": {use: net.label(id) for use, id in self.networks.items() if id},
                 "source": self.source, "sharing": self.sender and {
-                    "name": share.my_name(), "at": self.shown_at, "to": self.sender.receivers},
+                    "name": share.my_name(), "at": [n.address for n in net.networks()
+                                                       if self.networks["lidar"] in ("", n.id)], "to": self.sender.receivers},
                 "dots": np.round(xy, 2).tolist(), "found": np.round(self.dots, 2).tolist(),
                 "people": [{"n": p.number, "x": round(float(p.x[0]), 2), "y": round(float(p.x[1]), 2),
                             "vx": round(float(p.x[2]), 2), "vy": round(float(p.x[3]), 2),
@@ -569,6 +599,7 @@ class Stage:
                 "shape": self.shaped, "walk": None if self.walked is None else {
                     "path": np.round(self.walked, 2).tolist(), "closed": self.closed},
                 "camera": {"host": self.host, "user": self.login[0], "on": self.camera is not None,
+                           "via": net.through(self.camera.ours) if self.camera else "",
                            "at": self.at and [round(v, 2) for v in self.at], "trouble": self.camera_note,
                            "sensed": self.speeds.sensed, "delay": round(self.speeds.delay, 2), "measuring": self.measuring},
                 "spots": [[round(v, 2) for v in p] for p in self.spots], "shot": shot,

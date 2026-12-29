@@ -4,6 +4,7 @@ import json
 import math
 import os
 import re
+import socket
 import tempfile
 import threading
 import time
@@ -17,6 +18,7 @@ import numpy as np
 
 import aim
 import camera
+import net
 import outline
 import practice
 import share
@@ -289,6 +291,42 @@ class SetupTest(unittest.TestCase):
             s.connect("net:127.0.0.1")
             self.assertEqual((s.tracker.zone, s.spots, s.camera), (side, [(1.0, 1.0, 2.0, 3.0)], None))
             self.assertEqual(s.tracker.background.far[0], 5.0)
+
+
+class NetworkTest(unittest.TestCase):
+    def setUp(self):
+        self.there = [net.Network("en0", "Wi-Fi", "10.0.7.6", "255.255.255.0"),
+                      net.Network("en7", "USB LAN", "192.168.0.5", "255.255.255.0")]
+        patch = mock.patch.object(net, "networks", lambda: self.there)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_says_which_network_an_address_is_on(self):
+        self.assertEqual(net.through("192.168.0.5"), "USB LAN")
+        self.assertIn("“USB LAN”", net.advice("192.168.0.10:80", "en0"))
+        self.assertIn("isn't on a network", net.advice("172.16.0.9"))
+        self.assertEqual(net.advice("192.168.0.10", "en7"), "")
+        self.assertFalse(net.overlap())
+        self.there.append(net.Network("en9", "LAN 2", "192.168.0.6", "255.255.255.0"))
+        self.assertTrue(net.overlap())
+
+    def test_never_falls_back_to_another_network(self):
+        with self.assertRaisesRegex(camera.CameraError, "en5.*isn't connected"):
+            camera.Camera("127.0.0.1:9", network="en5").read()
+
+    def test_offers_the_lidar_on_the_chosen_network_only(self):
+        self.there = [net.Network("lo", "Here", "127.0.0.1", "255.0.0.0")]
+        sender = share.Sender(lambda: {}, port=0, network="lo")
+        self.addCleanup(sender.close)
+        for name, hello in (("lo", True), ("en7", False)):
+            sender.use(name)
+            with socket.create_connection(("127.0.0.1", sender.port), 3) as s:
+                s.settimeout(3)
+                try:
+                    said = s.recv(12)
+                except ConnectionError:
+                    said = b""
+                self.assertEqual(said.startswith(b"stage"), hello)
 
 
 class OutlineTest(unittest.TestCase):

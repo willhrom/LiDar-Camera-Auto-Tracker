@@ -52,6 +52,17 @@ $("unmark").onclick = () => ask("/unmark");
 $("go").onclick = toggle;
 function toggle() { ask(s?.following ? "/hold" : "/start"); }
 
+for (const use of ["camera", "lidar"]) $(use + "Network").onchange = e => { e.target.blur(); ask("/network", { use, name: e.target.value }); };
+let netsShown = "";
+function networks() {
+  const text = JSON.stringify([s.networks, s.network]); if (text === netsShown || /Network$/.test(document.activeElement.id)) return; netsShown = text;
+  for (const use of ["camera", "lidar"]) {
+    const now = s.network[use], list = s.networks.map(n => new Option(`${n.label} (${n.address})`, n.id));
+    if (now && !s.networks.some(n => n.id === now)) list.push(new Option(`${s.chosen[use]} (not connected)`, now));
+    $(use + "Network").replaceChildren(new Option("Automatic", ""), ...list); $(use + "Network").value = now;
+  }
+}
+
 const FEEL = ["slack", "ease", "lead"], ABOUT = { Tight: "Stays closest to the speaker. Even small steps move the shot.", Natural: "Small steps don't move the shot. Good for most talks.", Calm: "Moves gently and trails a bit more. Best with a wider shot." };
 let feelTimer, feelUntil = 0;
 for (const id of FEEL) $(id).oninput = () => { feelUntil = Date.now() + 800; labels(); clearTimeout(feelTimer); feelTimer = setTimeout(() => ask("/feel", { [id]: +$(id).value }), 120); };
@@ -86,7 +97,7 @@ function show() {
   $("locked").hidden = !s.following; if (s.following && editing) $("edit").click();
 
   sum("lidarSum", !l ? "" : on ? (l.remote ? `On ${l.remote}` : l.practice ? "Practice" : "Connected") : l.status === "connecting" ? "Connecting…" : "Not answering", l && !on && l.status !== "connecting");
-  $("lidarDone").textContent = !l ? "" : on ? (l.remote ? `Receiving from ${l.remote}.` : l.practice ? "Showing the practice stage." : `Connected. ${l.info}`) : l.status === "connecting" ? "Connecting…" : l.message || "Not connected.";
+  $("lidarDone").textContent = !l ? "" : on ? (l.remote ? `Receiving from ${l.remote}${l.via ? ` through ${l.via}` : ""}.` : l.practice ? "Showing the practice stage." : `Connected. ${l.info}`) : l.status === "connecting" ? "Connecting…" : l.message || "Not connected.";
   $("connect").textContent = l ? "Disconnect" : "Connect"; $("connect").classList.toggle("again", !!l); $("lidarPick").hidden = $("practice").hidden = !!l;
   $("other").hidden = $("port").value !== "other"; $("share").hidden = !l || !!l.remote; $("shareHelp").hidden = !out; $("shareInstead").hidden = !on || !!l.remote || s.learned || !!s.learning;
   $("share").ariaPressed = !!out; $("share").textContent = out ? "Stop sending" : "Send to another computer";
@@ -101,6 +112,10 @@ function show() {
   const form = !c.on || changing;
   sum("cameraSum", !c.on ? "" : c.trouble ? "Not answering" : c.host === "practice" ? "Practice" : c.host, c.on && c.trouble);
   if (!$("host").value && c.host && c.host !== "practice" && document.activeElement !== $("host")) { $("host").value = c.host; $("user").value = c.user; }
+  networks(); const several = new Set(s.networks.map(n => n.id)).size > 1;
+  $("cameraNet").hidden = !several && !s.network.camera || c.host === "practice" && c.on && !changing; $("lidarNet").hidden = !several && !s.network.lidar || !!l && !l.remote && !out;
+  document.querySelectorAll(".overlap").forEach(e => e.hidden = !s.overlap || !!s.network[e.parentNode.id.slice(0, -3)]);
+  $("cameraVia").textContent = c.on && !form && c.via ? `Connected through ${c.via}.` : "";
   $("cameraForm").hidden = !form; $("measuring").hidden = form; $("change").hidden = form;
   $("measure").disabled = c.measuring !== null; $("measure").textContent = c.measuring !== null ? `Sensing, ${Math.round(c.measuring * 100)}%` : "Sense it all now";
   $("sensed").textContent = c.sensed ? `Sensed. The camera answers in ${c.delay.toFixed(2)} s.` : "Not sensed yet. Turning the camera is enough.";

@@ -21,7 +21,7 @@ import share
 import stage
 import updates
 
-VERSION = "1.9"
+VERSION = "1.10"
 UI = os.path.join(getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__))), "ui")
 KINDS = {"html": "text/html", "js": "text/javascript", "css": "text/css"}
 
@@ -79,7 +79,10 @@ class Handler(BaseHTTPRequestHandler):
         elif self.where == "/events":
             self.events()
         elif self.where == "/ports":
-            there = [("net:" + a, name, "computer") for name, a in share.find()]
+            found = share.find(self.server.show.networks["lidar"])
+            names = [name for name, *_ in found]     # one that is on both networks shows up twice
+            there = [("net:" + a, f"{name} through {via}" if names.count(name) > 1 else name, "computer")
+                     for name, a, via in found]
             self.reply(200, json.dumps(there + lidar.available_ports()).encode())
         else:
             self.reply(404)
@@ -131,7 +134,7 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             return self.reply(413)
         s = self.server.show
-        jobs = {"/connect": lambda port: s.connect(port), "/disconnect": s.disconnect, "/share": s.share,
+        jobs = {"/connect": lambda port: s.connect(port), "/disconnect": s.disconnect, "/share": s.share, "/network": s.network,
                 "/learn": s.learn, "/camera": s.connect_camera, "/measure": s.measure,
                 "/move": s.move, "/mark": s.mark, "/unmark": s.unmark, "/start": s.start,
                 "/hold": s.hold, "/feel": s.feel, "/areas": s.areas, "/shape": s.shape, "/walk": s.walk, "/person": s.follow_person, "/look": self.server.updater.look, "/update": self.update}

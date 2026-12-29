@@ -3,10 +3,10 @@
 The one with the lidar listens and the other one connects to it. Every turn goes out the
 moment it's complete. Times are sent as durations, because two clocks never agree.
 """
-import ipaddress
 import json
 import queue
 import re
+import select
 import socket
 import struct
 import sys
@@ -14,8 +14,8 @@ import threading
 import time
 
 import numpy as np
-import psutil
 
+import net
 from lidar import LidarError, _Source
 
 PORT = 47815
@@ -23,23 +23,6 @@ HELLO, ASK = b"stage-follow 1 ", b"stage-follow 1?"
 TURN, NEWS = 1, 2                    # kinds of messages: readings, or how the lidar is doing
 HEAD = struct.Struct("<BIf")         # kind, length of what follows, seconds the turn took
 MOST = 40_000
-
-
-def addresses():
-    """This computer's network addresses: [(address, broadcast address), ...]."""
-    found = []
-    try:
-        up = psutil.net_if_stats()
-        for name, there in psutil.net_if_addrs().items():
-            for a in there:
-                if a.family == socket.AF_INET and a.netmask and (name not in up or up[name].isup) \
-                        and not a.address.startswith(("127.", "169.254.")):
-                    net = ipaddress.ip_network(f"{a.address}/{a.netmask}", strict=False)
-                    if net.prefixlen < 31:
-                        found.append((a.address, str(net.broadcast_address)))
-    except (OSError, ValueError):
-        pass
-    return found
 
 
 def my_name():
@@ -60,7 +43,8 @@ def unpack(data):
 class Sender:
     """Offers this computer's lidar to others on the network."""
 
-    def __init__(self, news, clear=lambda on: None, port=PORT):
+    def __init__(self, news, clear=lambda on: None, port=PORT, network=""):
+        self.network = network                   # only offer it there, if one was chosen
         self.news, self.clear = news, clear      # news() says how the lidar is doing
         self.others, self.guard = {}, threading.Lock()
         self.done = threading.Event()
@@ -81,11 +65,30 @@ class Sender:
         while self.finder and not self.done.is_set():
             try:
                 asked, who = self.finder.recvfrom(100)
-                if asked == ASK:
+                if asked == ASK and self._welcome_from(who[0]):
                     self.finder.sendto(HELLO + my_name().encode(), who)
             except OSError:
                 if self.done.wait(0.2):
                     return
+
+    def _welcome_from(self, address):
+        return not self.network or any(n.id == self.network and n.has(address) for n in net.networks())
+
+    def _right(self, link):
+        """Whether somebody came in through the chosen network."""
+        try:
+            return not self.network or net.chosen(self.network).address == link.getsockname()[0]
+        except OSError:
+            return False
+
+    def use(self, network):
+        """Keep to this network from now on."""
+        self.network = network
+        with self.guard:
+            links = list(self.others)
+        for link in links:
+            if not self._right(link):
+                self._drop(link)
 
     def _welcome(self):
         while not self.done.is_set():
@@ -95,7 +98,7 @@ class Sender:
                 return
             with self.guard:
                 full = len(self.others) >= 4
-            if full:
+            if full or not self._right(link):
                 link.close()
                 continue
             line = queue.Queue(maxsize=6)
@@ -179,35 +182,42 @@ class Sender:
             self._drop(link)
 
 
-def find(wait=0.4, port=PORT):
-    """Computers on the network that offer a lidar: [(name, address), ...]."""
-    mine = addresses()
-    found = {}
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-        s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-        s.settimeout(0.1)
-        for there in {b for _, b in mine} | {"255.255.255.255"}:
+def find(network="", wait=0.4, port=PORT):
+    """Computers that offer a lidar: [(name, address, the network it is on), ...]."""
+    mine = net.networks()
+    found, sockets = {}, {}
+    for n in mine:
+        if network in ("", n.id):
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            sockets[s] = n
             try:
-                s.sendto(ASK, (there, port))
+                s.setblocking(False)
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+                net.tie(s, n)
+                s.sendto(ASK, (n.broadcast, port))
             except OSError:
                 pass
-        end = time.monotonic() + wait
-        while time.monotonic() < end:
+    end = time.monotonic() + wait
+    while sockets and (left := end - time.monotonic()) > 0:
+        for s in select.select(list(sockets), [], [], left)[0]:
             try:
                 said, who = s.recvfrom(200)
             except OSError:
                 continue
             if said.startswith(HELLO):
-                found[who[0]] = said[len(HELLO):].decode("utf-8", "replace")[:40]
-    own = {a for a, _ in mine}
-    return sorted((name, a) for a, name in found.items() if a not in own)
+                found[who[0], sockets[s].label] = said[len(HELLO):].decode("utf-8", "replace")[:40]
+    for s in sockets:
+        s.close()
+    own = {n.address for n in mine}
+    return sorted((name, a, via) for (a, via), name in found.items() if a not in own)
 
 
 class RemoteLidar(_Source):
     """A lidar on another computer. Keeps trying to get back if the connection drops."""
 
-    def __init__(self, host, port=PORT):
+    def __init__(self, host, port=PORT, network=""):
         super().__init__()
+        self.network, self.ours = network, ""    # the network to use, if chosen, and our address there
         self.host = host.strip()
         if not re.fullmatch(r"[\w.\-]+", self.host):
             raise LidarError("That isn't a network address. It looks like 192.168.0.20.")
@@ -223,16 +233,29 @@ class RemoteLidar(_Source):
             except OSError:
                 pass
 
+    def use(self, network):
+        """Connect again, through this network."""
+        self.network, link = network, self.link
+        if link:
+            try:
+                link.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
     def _run(self):
         while not self._stop.is_set():
             try:
-                with socket.create_connection((self.host, self.number), timeout=3) as link:
+                with net.connect(self.host, self.number, 3, self.network) as link:
+                    self.ours = link.getsockname()[0]
                     link.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
                     link.settimeout(2)
                     self._receive(link)
+            except net.Gone as e:
+                self.message = str(e)
             except OSError:
-                self.message = (f"No connection to {self.name}. Check that Stage Follow is open there "
-                                "and sending. Trying again…")
+                self.message = f"No connection to {self.name}. " + (
+                    net.advice(self.host, self.network) or "Check that Stage Follow is open there and sending."
+                ) + " Trying again…"
             finally:
                 self.link = None
             if not self._stop.is_set():

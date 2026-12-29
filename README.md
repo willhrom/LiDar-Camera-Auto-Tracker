@@ -18,6 +18,14 @@ Get the file for your computer from **Releases**.
 - **Linux:** unpack the `.tar.gz` and open `Stage-Follow`. It needs Chrome, Chromium, Edge or another
   browser. To use the lidar, run `sudo usermod -aG dialout $USER` once, then log out and in.
 
+## A computer on two networks
+
+If a computer is on more than one network, step 1 and step 3 show a **Network** choice: one for the other
+computer, one for the camera. They can differ. **Automatic** leaves it to the system. Once you choose one,
+Stage Follow only uses that one, and says so if it's unplugged instead of trying another. Under the choice you
+can see which network the camera is really connected through. Two networks that use the same addresses (such
+as 192.168.0.x on both) only work with a choice, and are best avoided.
+
 ## Updates
 
 The app looks for a new version on GitHub when it opens and every few hours. At the bottom of the setup it

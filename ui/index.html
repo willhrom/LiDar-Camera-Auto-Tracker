@@ -22,6 +22,7 @@
         <select id="port" aria-label="Where the lidar is"></select>
         <input id="other" placeholder="The other computer's address" aria-label="The other computer's address" autocomplete="off" spellcheck="false" hidden>
       </div>
+      <div class="net" id="lidarNet" hidden><label for="lidarNetwork">Network to the other computer</label><select id="lidarNetwork"></select><p class="help warn overlap">Both networks use the same addresses, so choose one.</p></div>
       <button id="connect" class="main">Connect</button>
       <button id="practice" class="quiet">Try it on a practice stage</button>
       <button id="share" aria-pressed="false" hidden>Send to another computer</button>
@@ -61,6 +62,8 @@
   <section id="cameraStep" class="step">
     <h2><button class="head" aria-expanded="false" aria-controls="cameraBody"><span class="mark">3</span><span>Camera</span><span class="sum" id="cameraSum"></span></button></h2>
     <div class="body" id="cameraBody" hidden>
+      <p id="cameraVia"></p>
+      <div class="net" id="cameraNet" hidden><label for="cameraNetwork">Network the camera is on</label><select id="cameraNetwork"></select><p class="help warn overlap">Both networks use the same addresses, so choose one.</p></div>
       <div id="measuring" hidden>
         <p id="sensed"></p>
         <p class="help">Stage Follow senses how fast the camera turns and how soon it answers, whenever it moves. It keeps up when the zoom changes that.</p>
@@ -69,7 +72,7 @@
       </div>
       <button id="change" hidden>Use a different camera</button>
       <form id="cameraForm">
-        <label for="host">Network address</label>
+        <label for="host">Camera address</label>
         <input id="host" placeholder="192.168.0.10" autocomplete="off" spellcheck="false">
         <details><summary>The camera has a login</summary>
           <input id="user" placeholder="User name" aria-label="User name" autocomplete="off"><input id="password" type="password" placeholder="Password" aria-label="Password" autocomplete="off"></details>

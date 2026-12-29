@@ -13,6 +13,8 @@ import urllib.request
 
 import numpy as np
 
+import net
+
 UNITS = 0x52F5 / 175         # position units per degree
 GAP = 0.045                  # the camera wants 40 ms between commands
 
@@ -21,12 +23,35 @@ class CameraError(Exception):
     """A problem worth showing to the user as it is."""
 
 
+class _Through(urllib.request.HTTPHandler):
+    """Opens connections on the camera's network, and notes which one that was."""
+
+    def __init__(self, box):
+        super().__init__()
+        self.box = box
+
+    def http_open(self, request):
+        def make(host, **more):
+            link = http.client.HTTPConnection(host, **more)
+            link._create_connection = self.connect
+            return link
+        return self.do_open(make, request)
+
+    def connect(self, address, timeout, *_):
+        s = net.connect(*address, timeout, self.box.network)
+        self.box.ours = s.getsockname()[0]
+        return s
+
+
 class Camera:
-    def __init__(self, host, user="", password=""):
+    network = ours = ""      # the network to use, if one was chosen, and our address there
+
+    def __init__(self, host, user="", password="", network=""):
+        self.network = network
         self.host = host.strip().removeprefix("http://").strip("/")
         if not re.fullmatch(r"[\w.\-]+(:\d+)?", self.host):
             raise CameraError("That isn't a network address. It looks like 192.168.0.10.")
-        handlers = [urllib.request.ProxyHandler({})]      # straight to the camera
+        handlers = [urllib.request.ProxyHandler({}), _Through(self)]      # straight to the camera
         if user:
             book = urllib.request.HTTPPasswordMgrWithDefaultRealm()
             book.add_password(None, f"http://{self.host}/", user, password)
@@ -47,9 +72,12 @@ class Camera:
                 if e.code == 401:
                     raise CameraError("The camera wants a user name and password.") from None
                 raise CameraError(f"The camera answered with error {e.code}.") from None
-            except (OSError, http.client.HTTPException, ValueError):
-                raise CameraError(f"No answer from {self.host}. Check the address and that this "
-                                  "computer is on the camera's network.") from None
+            except (OSError, http.client.HTTPException, ValueError) as e:
+                if isinstance(getattr(e, "reason", None), net.Gone):
+                    raise CameraError(str(e.reason)) from None
+                raise CameraError(f"No answer from {self.host}. " + (
+                    net.advice(self.host, self.network) or "Check the address and that this "
+                    "computer is on the camera's network.")) from None
             finally:
                 self.last = time.monotonic()
         if text.lower().startswith("er2"):
