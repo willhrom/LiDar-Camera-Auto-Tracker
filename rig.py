@@ -281,7 +281,7 @@ class Rig:
                     if self._pressed(now, self.nudge_until, tap):
                         want = self.nudge
                     elif following and self.aim and steer:
-                        t, last = min(now - last, 0.25), now
+                        t, last = min(now - last, 0.5), now
                         want = self._steps(steer, at, now, t)
                 if want != sent or (any(want) and now - sent_when > 0.5) or now - sent_when > 5 and following:
                     if want != sent:

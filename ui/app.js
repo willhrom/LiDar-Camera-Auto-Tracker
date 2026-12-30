@@ -111,7 +111,7 @@ let feelTimer, feelUntil = 0;
 for (const id of FEEL) $(id).oninput = () => { const args = { cam, [id]: +$(id).value }; feelUntil = Date.now() + 800; labels(); clearTimeout(feelTimer); feelTimer = setTimeout(() => ask("/feel", args), 120); };
 document.querySelectorAll("[data-feel]").forEach(b => b.onclick = () => { const v = b.dataset.feel.split(",").map(Number); FEEL.forEach((id, k) => $(id).value = v[k]); feelUntil = Date.now() + 800; labels(); ask("/feel", { slack: v[0], ease: v[1], lead: v[2] }); });
 function labels() {
-  const v = FEEL.map(id => +$(id).value); $("slackOut").textContent = long(v[0]); $("easeOut").textContent = v[1] < 0.33 ? "Quick" : v[1] < 0.5 ? "Natural" : v[1] < 1.1 ? "Calm" : "Very calm"; $("leadOut").textContent = `${v[2].toFixed(2)} s`;
+  const v = FEEL.map(id => +$(id).value); $("slackOut").textContent = long(v[0]); $("easeOut").textContent = v[1] < 0.27 ? "Quick" : v[1] < 0.4 ? "Natural" : v[1] < 1.1 ? "Calm" : "Very calm"; $("leadOut").textContent = `${v[2].toFixed(2)} s`;
   let about = "Your own settings."; document.querySelectorAll("[data-feel]").forEach(b => { b.ariaPressed = b.dataset.feel.split(",").every((x, k) => Math.abs(x - v[k]) < 0.006); if (b.ariaPressed === "true") about = ABOUT[b.textContent]; }); $("feelHelp").textContent = about;
 }
 
@@ -199,7 +199,7 @@ function show() {
 
 /* ---- updates: only ever offered, and never in the middle of a show ---- */
 $("record").onclick = () => ask("/record");
-$("license").onclick = async () => { const p = $("licenseText"); if (!p.textContent) p.textContent = await fetch(`/license?k=${key}`).then(r => r.text()).catch(() => ""); p.hidden = !p.hidden; if (!p.hidden) p.scrollIntoView({ block: "nearest" }); };
+$("credits").onclick = async () => { const p = $("creditsText"); if (!p.textContent) p.textContent = await fetch(`/credits?k=${key}`).then(r => r.text()).catch(() => ""); p.hidden = !p.hidden; if (!p.hidden) p.scrollIntoView({ block: "nearest" }); };
 $("look").onclick = () => ask("/look"); $("update").onclick = () => ask("/update");
 let left = false;
 function about() {

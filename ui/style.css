@@ -68,7 +68,7 @@ summary { color: var(--soft); font-size: 13px; padding: 2px 0; } summary:hover {
 #shotStep details input { grid-column: 1 / -1; margin: 6px 0 0; }
 
 #about { padding: 16px 20px 24px; border-top: 1px solid var(--line); display: grid; gap: 10px; }
-#links { display: flex; flex-wrap: wrap; gap: 8px 18px; } #about b { font-weight: 600; } #links button { padding: 0; font-size: 13px; } #licenseText { margin: 0; max-height: 260px; overflow: auto; white-space: pre-wrap; font: 11px/1.45 ui-monospace, Menlo, Consolas, monospace; color: var(--soft); background: var(--house); border-radius: 8px; padding: 10px; user-select: text; -webkit-user-select: text; } #offer { display: grid; gap: 10px; } #about a { color: var(--text); }
+#links { display: flex; flex-wrap: wrap; gap: 8px 18px; } #about b { font-weight: 600; } #links button { padding: 0; font-size: 13px; } #creditsText { margin: 0; max-height: 260px; overflow: auto; white-space: pre-wrap; font: 11px/1.45 ui-monospace, Menlo, Consolas, monospace; color: var(--soft); background: var(--house); border-radius: 8px; padding: 10px; user-select: text; -webkit-user-select: text; } #offer { display: grid; gap: 10px; } #about a { color: var(--text); }
 
 main { display: grid; grid-template-rows: minmax(0, 1fr) auto; height: 100vh; min-width: 0; position: relative; }
 #view { width: 100%; height: 100%; display: block; min-height: 0; } #view:focus { outline: none; }

@@ -223,6 +223,8 @@ class Show:
         ok = np.isfinite(far) & (far < 11.5) & (self.rng.random(len(far)) > np.maximum(soft, 0.02))
         return list(zip((a[ok] % 360).tolist(), (far[ok] * 1000).tolist()))
 
+    look = 0.1               # seconds between two looks at the camera. That's what a real one allows
+
     def run(self):
         s, dt = self.s, 0.005
         t, end = max(0.0, self.walk.begin - 2), self.walk.end
@@ -245,7 +247,7 @@ class Show:
                 s.tracker.add(points, when + (self.late if self.late < 0.03 else 0))
             turns = [q for q in turns if q[0] < t + 50]
             if t >= next_look:
-                next_look = t + 0.06
+                next_look = t + self.look
                 seen = np.round(at * camera.UNITS) / camera.UNITS
                 if self.sense:
                     self.speeds.saw(t, tuple(seen))

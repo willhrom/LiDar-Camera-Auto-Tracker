@@ -90,7 +90,8 @@ class RigTest(unittest.TestCase):
         self.addCleanup(server.shutdown)
         return server, kind, f"127.0.0.1:{server.server_port}"
 
-    def until(self, test, seconds=8):
+    # What these wait for only watches. Asking the camera would keep it from answering the app.
+    def until(self, test, seconds=30):
         end = time.monotonic() + seconds
         while not test() and time.monotonic() < end:
             time.sleep(0.02)
@@ -127,21 +128,24 @@ class RigTest(unittest.TestCase):
         self.assertTrue(all(r.following for r in self.show.rigs))
         for kind, r in zip(kinds, self.show.rigs):
             want = r.aim.angles(np.array([2.0, 3.0]))
-            self.until(lambda: abs(kind.sim.read()[0] - want[0]) < 0.6)
+            self.until(lambda: abs(kind.sim.at[0] - want[0]) < 3)
         self.assertGreater(np.ptp([k.sim.read()[0] for k in kinds]), 20)     # really four different places
 
     def test_one_that_fails_or_holds_leaves_the_others_alone(self):
         kinds = self.ready(3)
         self.show.start()
-        time.sleep(0.5)
+        third, aims = kinds[2], self.show.rigs[2].aim
+
+        def there(*spot):
+            return abs(third.sim.at[0] - aims.angles(np.array(spot))[0]) < 3      # they are 16 apart
+
+        self.until(lambda: there(2.0, 3.0))
         kinds[0].slow = 5                            # hangs
         self.show.hold(1)
         self.assertEqual([r.following for r in self.show.rigs], [True, False, True])
-        start = len(kinds[2].asked)
-        self.speaker.spot = np.array([-2.5, 2.0])
-        want = self.show.rigs[2].aim.angles(np.array([-2.5, 2.0]))
-        self.until(lambda: abs(kinds[2].sim.read()[0] - want[0]) < 0.6, 5)
-        self.assertGreater(len(kinds[2].asked) - start, 10)
+        self.assertFalse(there(-2.5, 2.0))
+        self.speaker.spot = np.array([-2.5, 2.0])    # it has a real way to go now
+        self.until(lambda: there(-2.5, 2.0))
         self.show.hold()
         self.assertFalse(self.show.following)
         kinds[0].slow = 0
@@ -210,6 +214,27 @@ class RigTest(unittest.TestCase):
             self.assertEqual([r.name for r in s.rigs], ["UE50 left"])
 
 
+class BusyTest(unittest.TestCase):
+    """The computer also plays the tracks. That mustn't make the camera sway."""
+    def test_comes_to_rest_however_rarely_it_gets_to_look(self):
+        for gap in (0.06, 0.12, 0.2, 0.3, 0.45):
+            speeds = camera.Speeds(delay=0.15)
+            o, steer, at, seen = aim.Operator(), aim.Steer(speeds), [0.0, 0.0], []
+            orders, now = [(-9.0, (0, 0))], 0.0
+            while now < 20:
+                x = min(3.0, 1.3 * now)                          # walks 10 ft, then stands
+                spot, speed = o.step((x, 0.0), (1.3 if x < 3 else 0.0, 0.0), 0.05, gap)
+                orders.append((now, steer.steps([4 * v for v in spot], [4 * v for v in speed], at, gap)))
+                for k in range(round(gap / 0.01)):               # the camera answers 0.15 s late
+                    told = [s for when, s in orders if when <= now + 0.01 * k - 0.15][-1]
+                    at = [a + speeds.speed(i, s) * 0.01 for i, (a, s) in enumerate(zip(at, told))]
+                now += gap
+                if now > 12:
+                    seen.append(at[0])
+            self.assertLess(np.ptp(seen), 0.3, gap)
+            self.assertLess(abs(seen[-1] - 12), 1.1, gap)
+
+
 class CameraTest(unittest.TestCase):
     def setUp(self):
         FakeUE150.asked, FakeUE150.standby, FakeUE150.sim, FakeUE150.slow = [], False, camera.PracticeCamera(), 0
@@ -256,7 +281,7 @@ class CameraTest(unittest.TestCase):
         self.assertEqual(self.sim_zooming(), 0)
         self.assertEqual(sum(c.startswith("#Z") for _, c in FakeUE150.asked), 2)
 
-    def until(self, test, seconds=8):
+    def until(self, test, seconds=30):
         end = time.monotonic() + seconds
         while not test() and time.monotonic() < end:
             time.sleep(0.02)

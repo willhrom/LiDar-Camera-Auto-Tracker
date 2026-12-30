@@ -10,7 +10,7 @@ with open("build/repo.txt", "w") as f:        # where the app looks for updates:
     f.write(os.environ.get("GITHUB_REPOSITORY", ""))
 with open("build/NOTICES.txt", "w", encoding="utf-8") as f:
     f.write(notices.text())
-a = Analysis(["main.py"], datas=[("ui", "ui"), ("build/repo.txt", "."), ("LICENSE", "."), ("build/NOTICES.txt", ".")])
+a = Analysis(["main.py"], datas=[("ui", "ui"), ("build/repo.txt", "."), ("build/NOTICES.txt", ".")])
 if sys.platform != "darwin":
     exe = EXE(PYZ(a.pure), a.scripts, a.binaries, a.datas, name="Stage-Follow", console=False,
               icon="icon.png" if sys.platform == "win32" else None)

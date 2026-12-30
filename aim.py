@@ -105,12 +105,13 @@ class Operator:
     HURRY = 3.7              # how much of that it gives up to catch up with someone far off
     LOOSE = 0.15             # metres: how much more it lets pass while an arm is out
     SOON = 0.34               # seconds: how early it goes along with someone who walks off
+    STRIDE = 0.025           # seconds: how finely it works out the way
     CALM = 0.26              # m/s: slower than this counts as standing
 
     def __init__(self):
         self.slack = 0.25            # metres they may move before the shot does
-        self.ease = 0.35              # seconds. More is calmer, and further behind
-        self.lead = -0.07            # seconds that it looks ahead, or trails by if below 0. Trailing a
+        self.ease = 0.28              # seconds. More is calmer, and further behind
+        self.lead = -0.03            # seconds that it looks ahead, or trails by if below 0. Trailing a
                                      # little is what keeps it from sliding past
         self.reset(None)
 
@@ -127,7 +128,16 @@ class Operator:
     def step(self, spot, speed, age, t, armed=0.0):
         """Where the shot should be now, given where they are. Returns (spot, speed).
 
+        age: how many seconds ago they were there; t: how many have passed since the last step.
         armed: whether they stand there with an arm out, 0 to 1. That can look like a step."""
+        # In strides so small that it goes the same way however busy the computer is. One big
+        # stride would shoot past, and the next one back again.
+        n = max(1, math.ceil(t / self.STRIDE))
+        for k in range(n):
+            self._stride(spot, speed, age - t * (n - 1 - k) / n, t / n, armed)
+        return self.spot, self.speed
+
+    def _stride(self, spot, speed, age, t, armed):
         speed = np.asarray(speed, float)
         quick = float(np.hypot(*speed))
         goal = np.asarray(spot, float) + speed * min(age + self.lead, 0.6)
@@ -167,7 +177,6 @@ class Operator:
         self.push = self.push + turn
         self.speed = self.speed + self.push * t
         self.spot = self.spot + self.speed * t
-        return self.spot, self.speed
 
 
 class Steer:
@@ -182,6 +191,7 @@ class Steer:
         self.speeds = speeds
         self.resting = [True, True]
         self.last = None
+        self.gap = 0.0                       # seconds between two looks lately
         self.asked, self.clock = [], 0.0     # where it was to point, and when
 
     def _due(self, want):
@@ -202,7 +212,9 @@ class Steer:
         self.clock += t
         want = self._due(want)
         late = self.speeds.delay
-        eager, ahead = min(self.GAIN, 0.3 / late), min(0.18, max(0.0, self.RUSH * (late - 0.03)))
+        # On a busy computer it looks less often. Then it has to correct more carefully, too.
+        self.gap = max(t, 0.9 * self.gap)
+        eager, ahead = min(self.GAIN, 0.3 / late, 0.45 / (late + self.gap)), min(0.18, max(0.0, self.RUSH * (late - 0.03)))
         # Ask for the speed it will need by the time it gets there.
         gain = [0.0, 0.0] if self.last is None or t < 0.01 else [(r - b) / t for r, b in zip(rates, self.last)]
         self.last = tuple(rates)

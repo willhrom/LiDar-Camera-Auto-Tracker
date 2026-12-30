@@ -100,9 +100,9 @@ class Handler(BaseHTTPRequestHandler):
             self.events()
         elif self.where == "/code" and self.server.phone:
             self.reply(200, self.server.phone.code(), "image/svg+xml")
-        elif self.where == "/license":
+        elif self.where == "/credits":
             text = ""
-            for name in ("LICENSE", "NOTICES.txt"):
+            for name in ("NOTICES.txt",):
                 try:
                     with open(os.path.join(os.path.dirname(UI), name), encoding="utf-8") as f:
                         text += f.read() + "\n\n"

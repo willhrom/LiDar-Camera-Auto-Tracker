@@ -136,7 +136,6 @@ If the lidar gets moved, learn the empty stage again and line up again.
 `python3 -m unittest test_stage` runs the tests, and `python3 shows.py`
 plays 20 simulated shows and scores the shot. GitHub builds the apps on every upload.
 
-## License
+## Credits
 
-Stage Follow isn't open source. All rights are reserved: see [LICENSE](LICENSE). The finished app also contains
-software by others. Their licenses are in the app, under **License**.
+The finished app contains software by others. Their licenses are in the app, under **Credits**.
