@@ -27,7 +27,7 @@ import share
 import stage
 import updates
 
-VERSION = "2.0"
+VERSION = "2.1"
 UI = os.path.join(getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__))), "ui")
 KINDS = {"html": "text/html", "js": "text/javascript", "css": "text/css"}
 
@@ -168,7 +168,7 @@ class Handler(BaseHTTPRequestHandler):
         s = self.server.show
         jobs = {"/connect": lambda port: s.connect(port), "/disconnect": s.disconnect, "/share": s.share, "/network": s.network,
                 "/learn": s.learn, "/camera": s.connect_camera, "/measure": s.measure,
-                "/move": s.move, "/zoom": s.zoom, "/mark": s.mark, "/unmark": s.unmark, "/start": s.start,
+                "/move": s.move, "/zoom": s.zoom, "/mark": s.mark, "/unmark": s.unmark, "/center": s.center, "/start": s.start,
                 "/hold": s.hold, "/addcamera": s.add_camera, "/removecamera": s.remove_camera, "/namecamera": s.name_camera, "/feel": s.feel, "/areas": s.areas, "/shape": s.shape, "/walk": s.walk, "/person": s.follow_person, "/record": s.record, "/phone": self.phone, "/look": self.server.updater.look, "/update": self.update}
         self.run(jobs.get(self.where), size)
 
@@ -239,7 +239,7 @@ class PhoneHandler(Handler):
             self.close_connection = True
             return self.reply(413)
         s = self.server.show
-        self.run({"/move": s.move, "/zoom": s.zoom, "/mark": s.mark, "/unmark": s.unmark, "/start": s.start,
+        self.run({"/move": s.move, "/zoom": s.zoom, "/mark": s.mark, "/unmark": s.unmark, "/center": s.center, "/start": s.start,
                   "/hold": s.hold}.get(self.where), size)
 
 

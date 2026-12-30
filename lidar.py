@@ -57,6 +57,7 @@ class _Source:
         self.latest = []             # newest full turn: [(angle_deg, distance_mm)]
         self.turns = 0
         self.scale, self.offset = 1.0, 0.0  # corrects distances, found by an accuracy check
+        self.cut = None              # degrees: where turns should end, right after whom we follow
         self.listener = None         # called with (start, end, points) for each turn
         self._turn_start = None
         self._stop = threading.Event()
@@ -89,6 +90,34 @@ class _Source:
         except (serial.SerialException, OSError) as e:
             self.message = f"Lost the connection to the lidar. ({e})"
             self.status = "error"
+
+
+class Turns:
+    """Cuts the readings into turns, each of them all around.
+
+    A turn may end anywhere. Ending it right after the beam has passed the one who is followed
+    means that they're known at once, and not only when the lidar comes by its own zero."""
+
+    def __init__(self):
+        self.points, self.way, self.last, self.done = [], 0.0, None, 0.0
+
+    def add(self, angle, dist, cut=None):
+        """Take in a reading. Returns a turn if it's complete."""
+        step = 0.0 if self.last is None else (angle - self.last) % 360
+        if step > 350:                               # a hair backwards
+            step = 0.0
+        before, self.last = self.last, angle
+        self.way += step                             # degrees since the start
+        gone, out = self.way - self.done, None
+        passed = step > 0 and (((cut or 0.0) - before) % 360 or 360) <= step
+        if passed and gone > 200 or gone >= 540:
+            whole = self.way - 360
+            out = [(a, d) for w, a, d in self.points if w >= whole] if whole >= -1 else None
+            self.points = [p for p in self.points if p[0] >= whole]
+            self.done = self.way
+        if dist > 0:                                 # 0 means nothing was detected
+            self.points.append((self.way, angle, dist))
+        return out
 
 
 class Lidar(_Source):
@@ -148,7 +177,7 @@ class Lidar(_Source):
                              "Unplug it, plug it back in and try again.")
         self.status = "scanning"
 
-        buf, turn = bytearray(), []
+        buf, turns = bytearray(), Turns()
         last_data = time.monotonic()
         while not self._stop.is_set():
             time.sleep(0.008)                # crumb by crumb would keep the computer busy for nothing
@@ -159,9 +188,7 @@ class Lidar(_Source):
                 raise LidarError("The lidar stopped sending data. "
                                  "Check the cable and connect again.")
             buf += data
-            for new_turn, angle, dist in parse_nodes(buf):
-                if new_turn and turn:
+            for _, angle, dist in parse_nodes(buf):
+                turn = turns.add(angle, dist, self.cut)
+                if turn:
                     self._publish(turn)
-                    turn = []
-                if dist > 0:  # 0 means nothing was detected
-                    turn.append((angle, dist))

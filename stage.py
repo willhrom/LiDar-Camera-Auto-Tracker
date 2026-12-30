@@ -230,8 +230,19 @@ class Stage:
         self._empty(True)
         self.say("")
 
+    def _passed(self, start, end, points):
+        """When the lidar's beam passed the one who is followed. It takes a tenth of a second to get around."""
+        p = self.tracker.followed
+        if p is None or len(points) < 2:
+            return (start + end) / 2
+        first, last = points[0][0], points[-1][0]
+        way = (last - first) % 360 or 360.0
+        way = way if way > 180 else 360.0            # it ends about where it began
+        start = end - min(0.12, max(0.09, end - start))      # one turn, whenever the last one ended
+        return start + (end - start) * min(1.0, (tracker.bearing(p.spot) - first) % 360 / way)
+
     def _turned(self, start, end, points):
-        when = (start + end) / 2
+        when = self._passed(start, end, points)
         sender = self.sender
         if sender:                           # the other computer does the rest
             sender.publish(end - start, points)
@@ -253,6 +264,9 @@ class Stage:
             if self.tracker.background is not None and points:
                 self.moved += 0.05 * (self.tracker.background.moved(tracker.to_xy(points)) - self.moved)
             p = self.tracker.followed
+            if self.lidar:                       # end the next turn right after them
+                self.lidar.cut = None if p is None else tracker.bearing(p.spot) + math.degrees(
+                    math.atan2(0.4, max(0.5, math.hypot(*p.spot)))) + 2
             if p and p.when - p.last < 0.2:
                 self.trail.append((when, *p.spot))
                 if self.walked is not None and p.sure:
@@ -391,6 +405,9 @@ class Stage:
 
     def unmark(self, number=None, cam=0):
         self._rig(cam).unmark(number)
+
+    def center(self, cam=0):
+        self._rig(cam).center()
 
     def feel(self, slack=None, ease=None, lead=None, cam=0):
         self._rig(cam).feel(slack, ease, lead)

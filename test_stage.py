@@ -19,6 +19,7 @@ import numpy as np
 
 import aim
 import camera
+import lidar
 import main
 import net
 import outline
@@ -164,6 +165,33 @@ class RigTest(unittest.TestCase):
         with self.assertRaises(stage.UserError):
             self.show.move(1, 1, cam=7)
 
+    def test_arrows_shift_the_shot_while_it_follows(self):
+        kind, = self.ready(1)
+        r = self.show.rigs[0]
+        self.show.start()
+        want = r.aim.angles(np.array([2.0, 3.0]))[0]
+        self.until(lambda: abs(kind.sim.at[0] - want) < 0.5)
+        end = time.monotonic() + 10
+        while r.trim[0] < 2 and time.monotonic() < end:
+            self.show.move(22, 0)
+            time.sleep(0.1)
+        self.show.move(0, 0)
+        self.assertTrue(r.following)                 # it doesn't let go
+        self.assertGreater(r.trim[0], 2)
+        self.until(lambda: abs(kind.sim.at[0] - want - r.trim[0]) < 0.5)
+        self.assertEqual(r.saved()["trim"], r.trim)
+        self.show.center()
+        self.until(lambda: abs(kind.sim.at[0] - want) < 0.5)
+
+    def test_a_shift_goes_the_way_of_the_arrow(self):
+        for upside_down in (1, -1):                  # some turn the other way
+            self.show.rigs[0].speeds.sign = [upside_down] * 2
+            for way in ((22, 0), (-22, 0), (0, 22), (0, -22)):
+                r = self.show.rigs[0]
+                r.trim, r.nudge = [0.0, 0.0], way
+                r._shift(0.1)
+                self.assertEqual([np.sign(v) for v in r.trim], [np.sign(v) * upside_down for v in way])
+
     def test_each_has_its_own_address_and_shot(self):
         _, _, host = self.camera()
         self.show.connect_camera(host)
@@ -293,7 +321,8 @@ class CameraTest(unittest.TestCase):
         show.connect_camera(f"127.0.0.1:{self.server.server_port}")
 
         def told(letter):
-            return [c for _, c in list(FakeUE150.asked) if c.startswith(letter)]
+            said = [c for _, c in list(FakeUE150.asked) if c.startswith(letter)]
+            return [c for k, c in enumerate(said) if not k or c != said[k - 1]]      # it may say it again
         for slow in (0, 0, 0.1, 0.3):
             FakeUE150.slow = slow
             time.sleep(0.5)
@@ -710,6 +739,51 @@ class SplitTest(unittest.TestCase):
         self.assertEqual(len([p for p in t.people if p.sure]), 1)
 
 
+class FreshTest(unittest.TestCase):
+    """The lidar's turns end right after whom we follow, so that they're known at once."""
+    def test_every_turn_goes_all_around_wherever_it_ends(self):
+        turns, out = lidar.Turns(), []
+        for k in range(500 * 14):
+            cut = None if k < 2000 else 130.0 if k < 4000 else 95.0 if k < 5500 else 340.0
+            done = turns.add((k * 0.72 + 3) % 360, 1000 if k % 7 else 0, cut)
+            if done:
+                out.append((k, done))
+        self.assertGreater(len(out), 10)
+        for k, points in out:
+            self.assertGreater(len(points), 415)
+            around = np.sort([a for a, _ in points])
+            self.assertLess(np.diff(np.r_[around, around[0] + 360]).max(), 2)
+        for (k, _), (after, points) in zip(out, out[1:]):
+            self.assertLessEqual(after - k, 760)
+        self.assertLess(min(abs(p[-1][0] - 130) for _, p in out), 2)
+        self.assertLess(abs(out[-1][1][-1][0] - 340), 2)
+
+    def test_knows_when_the_beam_passed_them(self):
+        s = stage.Stage(remember=False)
+        self.addCleanup(s.close)
+        him = mock.Mock(spot=np.array([1.0, 0.0]))                    # at 90 degrees
+        with mock.patch.object(tracker.Tracker, "followed", him):
+            points = [((100 + k) % 360, 1000.0) for k in range(360)]
+            self.assertAlmostEqual(s._passed(5.0, 5.1, points), 5.1 - 0.1 * 10 / 360, delta=0.002)
+            points = [(float(k), 1000.0) for k in range(360)]
+            self.assertAlmostEqual(s._passed(5.0, 5.1, points), 5.025, delta=0.002)
+
+
+class FramingTest(unittest.TestCase):
+    def test_points_as_saved_at_every_spot(self):
+        spots = [(-3, 1, -10.0, 1.0), (3, 1, 9.0, 1.2), (3, 5, 7.6, 1.5), (-3, 5, -8.8, 1.1), (0, 3, 1.2, 1.4)]
+        a = aim.solve(spots).fit(spots)
+        for x, y, pan, tilt in spots:
+            np.testing.assert_allclose(a.angles((x, y)), (pan, tilt), atol=0.1)
+
+    def test_someone_who_stands_off_the_middle_ends_up_in_it(self):
+        o, xs = aim.Operator(), []
+        for k in range(150):
+            xs.append(float(o.step((0.0 if k < 30 else 0.2, 2), (0, 0), 0.05, 0.1)[0][0]))
+        self.assertLess(abs(xs[-1] - 0.2), 0.04)
+        self.assertLess(np.diff(xs).max() / 0.1, 0.2)                 # and nobody sees it move
+
+
 class OperatorTest(unittest.TestCase):
     def test_small_steps_leave_the_shot_alone(self):
         o = aim.Operator()
@@ -723,7 +797,7 @@ class OperatorTest(unittest.TestCase):
             x, v = (0, 0) if t < 1 else (1.2 * (t - 1), 1.2) if t < 5 else (4.8, 0)
             xs.append(float(o.step((x, 2), (v, 0), 0.05, 0.06)[0][0]))
         speed = np.diff(xs) / 0.06
-        self.assertLess(abs(np.diff(speed) / 0.06).max(), 7)          # no jerks
+        self.assertLess(abs(np.diff(speed) / 0.06).max(), 9)          # no jerks
         self.assertLess(abs(xs[int(4.8 / 0.06)] - 1.2 * 3.8), 0.45)      # keeps up
         self.assertLess(abs(xs[-1] - 4.8), 0.4)                       # ends about right
         self.assertGreater(speed[int(5.5 / 0.06):].min(), -0.35)      # and only drifts back

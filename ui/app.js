@@ -5,7 +5,7 @@ const long = m => feet ? (m * 3.28084 < 3 ? `${Math.round(m * 39.37)} in` : `${(
 let cam = 0;                                             // the camera that the panel is about
 let s = null, said = "", saidUntil = 0, editing = false, areas = null;
 
-const OF = ["/camera", "/measure", "/move", "/zoom", "/mark", "/unmark", "/feel", "/network"];
+const OF = ["/camera", "/measure", "/move", "/zoom", "/mark", "/unmark", "/feel", "/network", "/center"];
 async function ask(path, args = {}) {
   if (OF.includes(path)) args = { cam, ...args };
   let r; try { r = await fetch(path, { method: "POST", headers: { "X-Key": key }, body: JSON.stringify(args) }); } catch { return complain("Stage Follow has stopped. Open it again."); }
@@ -74,6 +74,7 @@ function toggle() { ask(s?.following ? "/hold" : "/start"); }
 /* ---- several cameras: the panel sets up one at a time ---- */
 function pick(k) { if (k === cam || !s.cameras[k]) return; stopTurn(); cam = k; changing = false; chosen = null; feelUntil = 0; spotsShown = netsShown = ""; $("host").value = $("user").value = $("password").value = ""; if (document.activeElement !== view) document.activeElement.blur(); one(); show(); }
 function one() { cam = Math.min(cam, s.cameras.length - 1); const c = s.cameras[cam]; Object.assign(s, { camera: c, spots: c.spots, error: c.error, shot: c.shot, feel: c.feel }); s.network.camera = c.network; }
+$("center").onclick = () => ask("/center");
 $("add").onclick = async () => { const k = s.cameras.length; if (await ask("/addcamera")) { const t = setInterval(() => { if (s.cameras.length > k) { clearInterval(t); pick(k); } }, 40); setTimeout(() => clearInterval(t), 3000); } };
 $("removeCamera").onclick = () => { changing = false; $("host").value = ""; ask("/removecamera", { cam }); };
 $("called").onchange = e => { ask("/namecamera", { cam, name: e.target.value }); e.target.blur(); }; $("called").onkeydown = e => { if (e.key === "Enter") e.target.blur(); };
@@ -111,7 +112,7 @@ let feelTimer, feelUntil = 0;
 for (const id of FEEL) $(id).oninput = () => { const args = { cam, [id]: +$(id).value }; feelUntil = Date.now() + 800; labels(); clearTimeout(feelTimer); feelTimer = setTimeout(() => ask("/feel", args), 120); };
 document.querySelectorAll("[data-feel]").forEach(b => b.onclick = () => { const v = b.dataset.feel.split(",").map(Number); FEEL.forEach((id, k) => $(id).value = v[k]); feelUntil = Date.now() + 800; labels(); ask("/feel", { slack: v[0], ease: v[1], lead: v[2] }); });
 function labels() {
-  const v = FEEL.map(id => +$(id).value); $("slackOut").textContent = long(v[0]); $("easeOut").textContent = v[1] < 0.27 ? "Quick" : v[1] < 0.4 ? "Natural" : v[1] < 1.1 ? "Calm" : "Very calm"; $("leadOut").textContent = `${v[2].toFixed(2)} s`;
+  const v = FEEL.map(id => +$(id).value); $("slackOut").textContent = long(v[0]); $("easeOut").textContent = v[1] < 0.25 ? "Quick" : v[1] < 0.4 ? "Natural" : v[1] < 1.1 ? "Calm" : "Very calm"; $("leadOut").textContent = `${v[2].toFixed(2)} s`;
   let about = "Your own settings."; document.querySelectorAll("[data-feel]").forEach(b => { b.ariaPressed = b.dataset.feel.split(",").every((x, k) => Math.abs(x - v[k]) < 0.006); if (b.ariaPressed === "true") about = ABOUT[b.textContent]; }); $("feelHelp").textContent = about;
 }
 
@@ -144,6 +145,7 @@ const sum = (id, text, warn) => { $(id).textContent = text; $(id).classList.togg
 function show() {
   const l = s.lidar, on = l?.status === "scanning", c = s.camera, target = s.people.find(p => p.target), out = s.sharing, lined = s.spots.length > 2 && s.error !== null;
   steps([on, s.learned && !s.learning && !s.walk && s.shape !== "walk", c.on && c.measuring === null, lined], [s.following, s.following, c.following, c.following]);
+  $("framing").hidden = !c.following; $("center").hidden = !c.trim.some(v => Math.abs(v) > .04);
   const many = s.cameras.length > 1; $("locked").hidden = !s.following; $("locked").textContent = many ? "Lidar and stage are locked while a camera follows. A camera can be set up while it holds." : "The setup is locked while the camera follows. Press Hold to change it."; if (s.following && editing) $("edit").click();
 
   sum("lidarSum", !l ? "" : on ? (l.remote ? `On ${l.remote}` : l.practice ? "Practice" : "Connected") : l.status === "connecting" ? "Connecting…" : "Not answering", l && !on && l.status !== "connecting");

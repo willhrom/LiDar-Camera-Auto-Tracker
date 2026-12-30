@@ -17,6 +17,11 @@ def to_xy(turn):
     return np.column_stack((r * np.sin(t), r * np.cos(t)))
 
 
+def bearing(spot):
+    """In which direction the lidar sees a place: 0 to 360 degrees."""
+    return float(np.degrees(np.arctan2(spot[0], spot[1])) % 360)
+
+
 class Background:
     """How far the lidar sees in every direction when nobody is on stage."""
 
@@ -104,12 +109,12 @@ class Person:
 
     HALF = 0.14              # metres: half as wide as a trunk
     DEEP = 0.14              # how far off a trunk's surface a reading may be
-    LATELY = 0.2             # seconds that count for noticing that they slow down
+    LATELY = 0.126           # seconds that count for noticing that they slow down
     GRACE = 0.0             # and how much slower than usual still is no slowing down
     WEIGH = 10.0              # how much one turn of the lidar counts against what was believed
-    STAY = 0.02              # metres that a trunk strays from its pace within a tenth of a second
+    STAY = 0.034             # metres that a trunk strays from its pace within a tenth of a second
     LEAP = 0.20              # and when it does something sudden,
-    RARE = 0.30              # which happens this often
+    RARE = 0.473             # which happens this often
     DOUBT = 3.0              # and with an arm out, when much looks like a trunk
     SHY = 0.1                # but with an arm out, what looks sudden is mostly the arm
     WALK = 0.4               # m/s: from here on they surely walk
@@ -118,10 +123,10 @@ class Person:
     THROUGH = 2.0            # what one behind its surface counts against it
     CALM = 0.5               # how much of the pace to expect of someone who hardly moves
 
-    PUSH = 3.2               # m/s2: how suddenly people speed up or turn
-    JOLT = 11.0               # how much less it then trusts what it knew
-    ODD = 3.0                # how unlikely a reading is before it means a change of pace
-    BLUR = 0.07              # metres: how far off one measurement is. Legs swing.
+    PUSH = 8.72              # m/s2: how suddenly people speed up or turn
+    JOLT = 11.2               # how much less it then trusts what it knew
+    ODD = 6.0                # how unlikely a reading is before it means a change of pace
+    BLUR = 0.1               # metres: how far off one measurement is. Legs swing.
 
     def __init__(self, number, spot, when):
         self.number, self.when = number, when

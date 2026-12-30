@@ -44,6 +44,8 @@ Click **Save a recording** at the bottom of the setup, right after it happened. 
 Downloads: what the lidar saw, the setup of the stage and where the camera pointed. There's no picture, no sound
 and no password in it.
 
+- You're not in the middle of the picture: while it follows, use the arrow keys, **Shift the shot**, or the arrows on
+  the phone. If you're too far left, press left. It stays that way for that camera.
 - The shot slides past someone who stops: lower **Look ahead** under **Fine-tune**. If it trails too far behind,
   raise it.
 

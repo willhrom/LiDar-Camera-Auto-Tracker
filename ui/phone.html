@@ -27,7 +27,7 @@ button:active:not(:disabled), button.down { background: var(--press); } button:d
 #zoom { display: grid; grid-template-columns: 1fr 84px 1fr; gap: 8px; align-items: center; text-align: center; color: var(--soft); font-size: 13px; } #zoom button { height: 60px; display: grid; place-items: center; touch-action: none; } #zoom #zoomNow { display: block; color: var(--text); font-size: 17px; font-weight: 600; }
 #mark { height: 84px; font-size: 22px; background: var(--text); color: var(--house); } #mark:active:not(:disabled) { background: #c3cad0; }
 #more { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; } #more button { height: 56px; }
-#go { color: var(--go); } body[data-on] #zoom { order: 9; } body[data-on] #more { grid-template-columns: 1fr; flex: 1; } body[data-on] #go { height: auto; min-height: 220px; font-size: 34px; background: var(--text); color: var(--house); }
+#go { color: var(--go); } body[data-on] #zoom { order: 9; } body[data-on] #more { grid-template-columns: 1fr; flex: 1; } body[data-on] #go { height: auto; min-height: 96px; font-size: 34px; background: var(--text); color: var(--house); }
 @media (max-height: 680px) { body { gap: 9px; } #top { min-height: 72px; } #status { font-size: 18px; } #pad { min-height: 176px; } #zoom button { height: 46px; } #mark { height: 60px; } #more button { height: 46px; } }
 </style>
 </head>
@@ -82,7 +82,7 @@ document.querySelectorAll("[data-way], [data-zoom]").forEach(b => {
 addEventListener("contextmenu", e => e.preventDefault()); addEventListener("blur", stop); document.addEventListener("visibilitychange", () => document.hidden ? stop() : listen());
 let saving = false;
 $("mark").onclick = async () => { saving = true; show(); const before = s.spots.length, ok = await ask("/mark"); saving = false; if (ok) { navigator.vibrate?.(60); tell(before + 1 < 3 ? `Spot ${before + 1} saved. ${2 - before} more to go.` : `Spot ${before + 1} saved.`, "good"); } show(); };
-$("unmark").onclick = () => ask("/unmark", { number: s.spots.length - 1 });
+$("unmark").onclick = () => s.following ? ask("/center") : ask("/unmark", { number: s.spots.length - 1 });
 $("go").onclick = () => ask(s.following ? "/hold" : "/start");
 
 function one() { cam = Math.min(cam, s.cameras.length - 1); Object.assign(s, s.cameras[cam]); }
@@ -97,12 +97,12 @@ function show() {
   if (!s || quiet) { document.body.dataset.state = "alarm"; $("status").textContent = s ? "No connection to the computer" : "Connecting…"; $("mark").disabled = true; return; }
   cameras();
   const n = s.spots.length, missing = !s.lidar ? "The lidar isn't connected" : !s.learned ? "Learn the empty stage first" : !s.camera ? "This camera isn't connected yet" : s.trouble ? "The camera isn't answering" : "", there = p && !p.hidden;
-  $("status").textContent = s.following ? (missing || (there ? "Following you" : "Lost you. Holding the shot.")) : missing || (!p ? "Step onto the stage" : !there ? "The lidar can't see you here" : n < 3 ? `Stand still, frame yourself, save. ${n} of 3` : `${n} spots saved`);
+  $("status").textContent = s.following ? (missing || (there ? "Following you. The arrows shift the shot." : "Lost you. Holding the shot.")) : missing || (!p ? "Step onto the stage" : !there ? "The lidar can't see you here" : n < 3 ? `Stand still, frame yourself, save. ${n} of 3` : `${n} spots saved`);
   document.body.dataset.state = missing ? "alarm" : s.following ? (there ? "follow" : "wait") : "";
   document.body.toggleAttribute("data-on", s.following);
-  $("pad").hidden = $("mark").hidden = $("unmark").hidden = s.following; if (s.following && held?.dataset.way) stop(); $("zoomNow").textContent = typeof s.zoom === "number" ? `${Math.round(s.zoom * 100)}%` : "";
+  $("mark").hidden = s.following; $("unmark").hidden = s.following && !s.trim.some(v => Math.abs(v) > .04); $("unmark").textContent = s.following ? "Undo the shift" : "Remove last spot"; $("zoomNow").textContent = typeof s.zoom === "number" ? `${Math.round(s.zoom * 100)}%` : "";
   document.querySelectorAll("#pad button, #zoom button").forEach(b => b.disabled = !s.camera);
-  $("mark").disabled = !!missing || !there || saving; $("mark").textContent = saving ? "Hold still…" : "Save this spot"; $("unmark").disabled = !n;
+  $("mark").disabled = !!missing || !there || saving; $("mark").textContent = saving ? "Hold still…" : "Save this spot"; $("unmark").disabled = !n && !s.following;
   $("go").textContent = s.following ? "Hold" : "Follow"; $("go").disabled = !s.following && (!!missing || !s.lined);
   draw(p);
 }

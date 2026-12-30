@@ -111,6 +111,7 @@ class Show:
         self.solid = WALLS + (LECTERN if shin or tall else [])     # chest high, the lidar sees over it
         self.s = object.__new__(rig.Rig)
         self.s.tracker, self.s.operator = tracker.Tracker(), aim.Operator()
+        self.s.trim = [0.0, 0.0]
         self.s.stage = self.s                        # all that it needs of one is the tracker
         t = self.s.tracker
         t.zone = [(x - LIDAR[0], y - LIDAR[1]) for x, y in ZONE]
@@ -125,8 +126,9 @@ class Show:
         self.speeds = camera.Speeds(list(camera.STEPS), *(np.multiply(real, off)).tolist(), True) \
             if box is None else camera.Speeds()
         spots = [(-3.6, 1.0), (3.6, 1.0), (3.4, 5.2), (-3.2, 5.2), (0.3, 2.6)]
-        self.s.aim = aim.solve([(x - LIDAR[0] + self.rng.normal(0, sloppy), y - LIDAR[1] + self.rng.normal(0, sloppy),
-                                 *self.angles((x, y))) for x, y in spots])
+        self.spots = [(x - LIDAR[0] + self.rng.normal(0, sloppy), y - LIDAR[1] + self.rng.normal(0, sloppy),
+                                 *self.angles((x, y))) for x, y in spots]
+        self.s.aim = aim.solve(self.spots).fit(self.spots)
 
     @staticmethod
     def angles(p):
@@ -224,6 +226,7 @@ class Show:
         return list(zip((a[ok] % 360).tolist(), (far[ok] * 1000).tolist()))
 
     look = 0.1               # seconds between two looks at the camera. That's what a real one allows
+    fresh = 0.012            # seconds since the beam passed them when a turn ends
 
     def run(self):
         s, dt = self.s, 0.005
@@ -239,7 +242,7 @@ class Show:
                 for g, size in self.gaps:
                     if g <= t < g + size:
                         delay = 99                     # these never arrive
-                turns.append((t + delay, t - 0.05, self.turn(t - 0.05)))
+                turns.append((t + delay, t - self.fresh, self.turn(t - self.fresh)))
             while turns and turns[0][0] <= t:
                 _, when, points = turns.pop(0)
                 if turns and turns[0][0] > 90:

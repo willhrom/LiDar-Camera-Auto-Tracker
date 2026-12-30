@@ -93,7 +93,7 @@ class Phone(ThreadingHTTPServer):
             "lidar": bool(s["lidar"] and s["lidar"]["status"] == "scanning"), "learned": s["learned"],
             "people": s["people"], "zone": s["zone"], "cameras": [
                 {"name": c["name"], "camera": c["on"] and c["measuring"] is None, "trouble": c["trouble"],
-                 "zoom": c["zoom"], "spots": c["spots"], "lined": c["error"] is not None, "following": c["following"]}
+                 "zoom": c["zoom"], "spots": c["spots"], "lined": c["error"] is not None, "following": c["following"], "trim": c["trim"]}
                 for c in s["cameras"]],
             "note": s["note"], "warn": s["warn"]})
 

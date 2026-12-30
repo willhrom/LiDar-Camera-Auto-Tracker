@@ -119,8 +119,13 @@
   <section id="shotStep">
     <h2 id="shotTitle">Shot</h2>
     <div class="zoom" id="shotZoom"><span>Zoom <span class="zoomNow"></span></span><button data-zoom="-1" aria-label="Zoom out"><svg viewBox="0 0 20 20"><path d="M4 10h12"/></svg></button><button data-zoom="1" aria-label="Zoom in"><svg viewBox="0 0 20 20"><path d="M4 10h12M10 4v12"/></svg></button></div>
+    <div id="framing" hidden>
+      <div class="nudge"><span>Shift the shot</span><button data-way="-1,0" aria-label="Shift the shot left"><svg viewBox="0 0 20 20"><path d="M13 4l-6 6 6 6"/></svg></button><button data-way="0,1" aria-label="Shift the shot up"><svg viewBox="0 0 20 20"><path d="M4 13l6-6 6 6"/></svg></button><button data-way="0,-1" aria-label="Shift the shot down"><svg viewBox="0 0 20 20"><path d="M4 7l6 6 6-6"/></svg></button><button data-way="1,0" aria-label="Shift the shot right"><svg viewBox="0 0 20 20"><path d="M7 4l6 6-6 6"/></svg></button></div>
+      <p class="help">You're too far left in the picture? Press the left arrow until you're centered. It stays that way.</p>
+      <button id="center" class="quiet" hidden>Undo the shift</button>
+    </div>
     <div id="presets" class="choice" role="group" aria-labelledby="shotTitle">
-      <button data-feel="0.15,0.25,0">Tight</button><button data-feel="0.25,0.28,-0.03">Natural</button><button data-feel="0.35,0.45,-0.08">Calm</button>
+      <button data-feel="0.15,0.22,0.03">Tight</button><button data-feel="0.25,0.28,0">Natural</button><button data-feel="0.35,0.45,-0.08">Calm</button>
     </div>
     <p class="help" id="feelHelp"></p>
     <details><summary>Fine-tune</summary>

@@ -29,6 +29,7 @@ class Rig:
         self.spots, self.aim = [], None
         self.operator, self.following = aim.Operator(), False
         self.nudge, self.nudge_until = (0, 0), 0.0
+        self.trim = [0.0, 0.0]               # degrees that the shot was shifted by hand while following
         self.pull, self.pull_until = 0, 0.0  # zooming by hand
         self.told_turn = self.told_zoom = 0.0    # when the camera was last told to start
         self.tap = self.tap_zoom = None      # when a press came that the camera wasn't told about yet
@@ -48,7 +49,7 @@ class Rig:
         o = self.operator
         return {"name": self.name, "host": self.host, "login": self.login, "network": self.network,
                 "speeds": self.speeds.save(), "spots": self.spots, "aim": self.aim and self.aim.save(),
-                "feel": [o.slack, o.ease, o.lead]}
+                "feel": [o.slack, o.ease, o.lead], "trim": self.trim}
 
     def load(self, s):
         o = self.operator
@@ -56,10 +57,13 @@ class Rig:
         self.host, self.login, self.network = s["host"], s["login"], str(s.get("network", ""))
         self.spots = [tuple(p) for p in s["spots"]]
         self.speeds = camera.Speeds(**s["speeds"])
-        if s["feel"] not in ([0.35, 0.6, 0.18], [0.35, 0.35, 0.04]):     # what it was once set to. Nobody chose that
+        if s["feel"] == [0.15, 0.25, 0]:                                 # Tight, until 2.0
+            s["feel"] = [0.15, 0.22, 0.03]
+        if s["feel"] not in ([0.35, 0.6, 0.18], [0.35, 0.35, 0.04], [0.25, 0.28, -0.03]):     # what it was once set to. Nobody chose that
             o.slack, o.ease, o.lead = s["feel"]
         if s.get("aim"):
-            self.aim = aim.Aim(*s["aim"])
+            self.aim = aim.Aim(*s["aim"]).fit(self.spots)
+        self.trim = [float(v) for v in s.get("trim", (0, 0))][:2]
 
     def say(self, text, warn=False):
         self.stage.say(f"{self.name}: {text}" if text and len(self.stage.rigs) > 1 else text, warn)
@@ -124,9 +128,9 @@ class Rig:
         threading.Thread(target=work, daemon=True).start()
 
     def move(self, pan, tilt):
-        """Turn by hand for as long as this keeps being called."""
+        """Turn by hand for as long as this keeps being called. While it follows, this shifts the
+        framing, and it stays that way."""
         if self.measuring is None:
-            self.following = False
             now, way = time.monotonic(), (max(-49, min(49, int(pan))), max(-49, min(49, int(tilt))))
             with self.lock:
                 if not any(way):                     # a tap still counts, see _pressed
@@ -136,6 +140,11 @@ class Rig:
                         self.tap = now
                     self.nudge, self.nudge_until = way, now + 0.6
             self.wake.set()
+
+    def center(self):
+        """Undo what was shifted by hand while following."""
+        self.trim = [0.0, 0.0]
+        self.stage.save()
 
     def zoom(self, speed):
         """Zoom for as long as this keeps being called. It may go on while following."""
@@ -189,6 +198,8 @@ class Rig:
                     raise
         x, y = np.median(seen, axis=0)
         with self.lock:
+            if not self.spots:
+                self.trim = [0.0, 0.0]               # that was for another line-up
             self.spots.append((float(x), float(y), *map(float, at)))
         self._solve()
         self.stage.save()
@@ -209,7 +220,7 @@ class Rig:
             self.say(f"Spot saved. {left} more to go." if spots else "")
             return
         try:
-            self.aim = aim.solve(spots)
+            self.aim = aim.solve(spots).fit(spots)
         except ValueError as e:
             self.say(str(e), True)
             return
@@ -278,10 +289,13 @@ class Rig:
                     want = (0, 0)
                     tap, tap_zoom = self.tap, self.tap_zoom
                     pull = self.pull if self._pressed(now, self.pull_until, tap_zoom) else 0
-                    if self._pressed(now, self.nudge_until, tap):
+                    pressed = self._pressed(now, self.nudge_until, tap)
+                    if pressed and not following:
                         want = self.nudge
                     elif following and self.aim and steer:
                         t, last = min(now - last, 0.5), now
+                        if pressed:
+                            self._shift(t)
                         want = self._steps(steer, at, now, t)
                 if want != sent or (any(want) and now - sent_when > 0.5) or now - sent_when > 5 and following:
                     if want != sent:
@@ -341,18 +355,28 @@ class Rig:
                 if self.tap_zoom == tap_zoom:
                     self.tap_zoom = None
 
+    def _shift(self, t):
+        for k, step in enumerate(self.nudge):
+            way = math.copysign(step / 22 * 0.9, self.speeds.speed(k, step)) if step else 0.0
+            self.trim[k] = max(-10.0, min(10.0, self.trim[k] + way * min(t, 0.2)))
+
+    @staticmethod
+    def _late(steer):
+        return steer.speeds.delay
+
     def _steps(self, steer, at, now, t):
         p, o = self.stage.tracker.followed, self.operator
         if p:
             hidden = now - p.last > 0.5
-            spot, speed = o.step(p.spot, p.pace * (0 if hidden else 1), 0 if hidden else now - p.when, t, p.armed)
+            spot, speed = o.step(p.spot, p.pace * (0 if hidden else 1), 0 if hidden else now - p.when, t, p.armed,
+                                 self._late(steer))
         elif o.spot is not None:                     # nobody: come to rest and hold the shot
             if o.moving:
                 o.settle()
             spot, speed = o.step(o.anchor, np.zeros(2), 0, t)
         else:
             return (0, 0)
-        return tuple(steer.steps(self.aim.angles(spot), self.aim.rates(spot, speed), at, t))
+        return tuple(steer.steps([a + b for a, b in zip(self.aim.angles(spot), self.trim)], self.aim.rates(spot, speed), at, t))
 
     # ---- for the window ----
 
@@ -378,14 +402,14 @@ class Rig:
                 "zoom": box and box.zoom is not None and round(box.zoom, 2),
                 "sensed": self.speeds.sensed, "delay": round(self.speeds.delay, 2), "measuring": self.measuring,
                 "spots": [[round(v, 2) for v in p] for p in self.spots], "shot": shot,
-                "error": self.aim and round(self.aim.error, 2), "following": self.following,
+                "trim": [round(v, 2) for v in self.trim], "error": self.aim and round(self.aim.error, 2), "following": self.following,
                 "feel": [o.slack, o.ease, o.lead]}
 
     def _ray(self):
         """The direction the camera looks in, on the stage: a unit vector."""
         if not self.at:
             return None
-        b = math.radians((self.at[0] - self.aim.turn) / self.aim.pan_way)
+        b = math.radians((self.at[0] - self.trim[0] - self.aim.turn) / self.aim.pan_way)
         return [round(math.sin(b), 4), round(math.cos(b), 4)]
 
     def close(self):

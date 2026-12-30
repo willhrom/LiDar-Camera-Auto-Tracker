@@ -11,13 +11,28 @@ class Aim:
         self.x, self.y, self.turn, self.pan_way = x, y, turn, pan_way
         self.height, self.lift, self.tilt_way = height, lift, tilt_way
         self.error = error            # degrees that the spots were off, at most
+        self.known = None             # how far off it is at each spot
+
+    def fit(self, spots):
+        """Point exactly as saved at these spots, (x, y, pan, tilt), and in between accordingly."""
+        self.known, off = None, []
+        for x, y, pan, tilt in spots:
+            a = self.angles((x, y))
+            off.append((x, y, (pan - a[0] + 180) % 360 - 180, tilt - a[1]))
+        self.known = off or None
+        return self
 
     def angles(self, spot):
         dx, dy = spot[0] - self.x, spot[1] - self.y
         pan = self.pan_way * math.degrees(math.atan2(dx, dy)) + self.turn
         pan = (pan + 180) % 360 - 180
         far = max(math.hypot(dx, dy), 0.3)
-        return pan, self.lift - self.tilt_way * math.degrees(math.atan2(self.height, far))
+        tilt = self.lift - self.tilt_way * math.degrees(math.atan2(self.height, far))
+        if self.known:
+            near = [1 / ((spot[0] - x) ** 2 + (spot[1] - y) ** 2 + 0.05) for x, y, *_ in self.known]
+            pan += sum(w * k[2] for w, k in zip(near, self.known)) / sum(near)
+            tilt += sum(w * k[3] for w, k in zip(near, self.known)) / sum(near)
+        return pan, tilt
 
     def rates(self, spot, speed):
         """How fast the angles change for someone there moving like this: degrees a second."""
@@ -96,51 +111,62 @@ class Operator:
     """Does what a good camera operator does: small steps don't move the shot, and when it
     does move, it gets going gently, keeps up, and eases to a stop without backing up."""
 
-    GRAB = 1.48               # how firmly it closes the distance, per second
-    CATCH = 3.66              # m/s: how much faster than the speaker it may go to catch up
+    GRAB = 1.92               # how firmly it closes the distance, per second
+    CATCH = 3.61              # m/s: how much faster than the speaker it may go to catch up
     BACK = 0.33              # m/s: how fast it drifts back after sliding past. Not noticeable
-    PUSH = 4.92               # m/s2: how fast it gets going and slows down
-    FIRM = 10.18               # how firmly it takes on the pace it wants, per second
-    SOFT = 60              # m/s3: how softly every push begins and ends
-    HURRY = 3.7              # how much of that it gives up to catch up with someone far off
+    PUSH = 6.08               # m/s2: how fast it gets going and slows down
+    FIRM = 9.7                 # how firmly it takes on the pace it wants, per second
+    SOFT = 83.9            # m/s3: how softly every push begins and ends
+    HURRY = 4.58             # how much of that it gives up to catch up with someone far off
     LOOSE = 0.15             # metres: how much more it lets pass while an arm is out
-    SOON = 0.34               # seconds: how early it goes along with someone who walks off
+    SOON = 0.21               # seconds: how early it goes along with someone who walks off
+    AHEAD = 0.556            # how much of the camera's delay it makes up for while they walk
+    COMMIT = 0.7             # seconds of walking one way until it believes in it. A fake is shorter
+    BRAKE = 1.15             # how much harder than speeding up it may slow down or turn around
+    CENTER = 0.12            # m/s: how fast it drifts back to the middle of someone who stands
+    WAIT = 1.0               # seconds that they stand in one place before it does
     STRIDE = 0.025           # seconds: how finely it works out the way
     CALM = 0.26              # m/s: slower than this counts as standing
 
     def __init__(self):
         self.slack = 0.25            # metres they may move before the shot does
         self.ease = 0.28              # seconds. More is calmer, and further behind
-        self.lead = -0.03            # seconds that it looks ahead, or trails by if below 0. Trailing a
-                                     # little is what keeps it from sliding past
+        self.lead = 0.0            # seconds that it looks ahead, or trails by if below 0
         self.reset(None)
 
     def reset(self, spot):
         self.spot = None if spot is None else np.array(spot, float)
         self.speed, self.push = np.zeros(2), np.zeros(2)
         self.anchor, self.moving, self.rest = self.spot, False, 0.0
+        self.sure, self.heading = 0.0, np.zeros(2)       # that they walk, and which way
+        self.stood, self.drift, self.place = 0.0, False, None
 
     def settle(self):
         """Stop moving, from whatever speed it has, and stay there."""
         self.moving, self.rest = False, 0.0
         self.anchor = self.spot + self.speed * self.ease / 3
 
-    def step(self, spot, speed, age, t, armed=0.0):
+    def step(self, spot, speed, age, t, armed=0.0, late=0.0):
         """Where the shot should be now, given where they are. Returns (spot, speed).
 
         age: how many seconds ago they were there; t: how many have passed since the last step.
+        late: how many seconds the camera takes to do as told.
         armed: whether they stand there with an arm out, 0 to 1. That can look like a step."""
         # In strides so small that it goes the same way however busy the computer is. One big
         # stride would shoot past, and the next one back again.
         n = max(1, math.ceil(t / self.STRIDE))
         for k in range(n):
-            self._stride(spot, speed, age - t * (n - 1 - k) / n, t / n, armed)
+            self._stride(spot, speed, age - t * (n - 1 - k) / n, t / n, armed, late)
         return self.spot, self.speed
 
-    def _stride(self, spot, speed, age, t, armed):
+    def _stride(self, spot, speed, age, t, armed, late):
         speed = np.asarray(speed, float)
         quick = float(np.hypot(*speed))
-        goal = np.asarray(spot, float) + speed * min(age + self.lead, 0.6)
+        # Whoever keeps walking one way is met where they'll be when the camera gets there.
+        same = quick > 0.45 and (speed @ self.heading > 0.7 * quick * float(np.hypot(*self.heading)) or not self.heading.any())
+        self.sure = min(1.0, self.sure + t / self.COMMIT) if same else 0.0
+        self.heading = self.heading + (speed - self.heading) * min(1.0, t / 0.25) if same else speed * (quick > 0.45)
+        goal = np.asarray(spot, float) + speed * min(age + self.lead + late * self.AHEAD * self.sure, 0.8)
         if self.spot is None:
             self.reset(goal)
         if not self.moving:
@@ -163,9 +189,21 @@ class Operator:
                 if standing and left @ self.speed <= 0:
                     close = min(close, self.BACK)
                 want = pace + left * (close / max(far, 1e-6))
+        # They may stand a little off the middle. Go there so slowly that nobody sees it.
+        off = goal - self.spot
+        size = float(np.hypot(*off))
+        if self.place is None or float(np.hypot(*(goal - self.place))) > 0.12:
+            self.place, self.stood = goal, 0.0       # they shift about: leave the shot alone
+        self.stood = self.stood + t if not self.moving and quick < self.CALM and not armed else 0.0
+        self.drift = self.stood > self.WAIT and size > (0.02 if self.drift else 0.07)
+        if self.drift:
+            want = off * min(1.0, self.CENTER / max(size, 1e-6))
+            self.anchor = self.spot
         calm, off = 0.35 / max(self.ease, 0.1), float(np.hypot(*(goal - self.spot))) if self.moving else 0.0
         push = (want - self.speed) * self.FIRM * calm
         size, most = float(np.hypot(*push)), (self.PUSH + self.HURRY * max(0.0, off - 0.5)) * calm
+        if push @ self.speed < 0:
+            most *= self.BRAKE
         if size > most:
             push *= most / size
         # The push itself comes and goes gently, or one would see every start and stop. The further
@@ -182,9 +220,9 @@ class Operator:
 class Steer:
     """Turns wanted angles into speeds, using where the camera says it is."""
 
-    GAIN = 2.0               # how eagerly it corrects, per second. Less for a camera that answers late
+    GAIN = 1.48              # how eagerly it corrects, per second. Less for a camera that answers late
     PATIENT = 1.0            # how much of the camera's delay it allows for
-    RUSH = 0.7               # and how much of it is made up for by asking earlier
+    RUSH = 0.876             # and how much of it is made up for by asking earlier
     TOP = 45.0               # degrees a second, never faster
 
     def __init__(self, speeds):
