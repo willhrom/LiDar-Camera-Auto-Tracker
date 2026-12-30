@@ -23,6 +23,10 @@ class CameraError(Exception):
     """A problem worth showing to the user as it is."""
 
 
+class Refused(CameraError):
+    """The camera doesn't know a command, or doesn't take it now."""
+
+
 class _Through(urllib.request.HTTPHandler):
     """Opens connections on the camera's network, and notes which one that was."""
 
@@ -44,6 +48,7 @@ class _Through(urllib.request.HTTPHandler):
 
 
 class Camera:
+    short = False            # whether it only knows the simpler question for where it points
     network = ours = ""      # the network to use, if one was chosen, and our address there
 
     def __init__(self, host, user="", password="", network=""):
@@ -83,17 +88,30 @@ class Camera:
         if text.lower().startswith("er2"):
             raise CameraError("The camera is in standby. Turn it on first.")
         if text.lower().startswith("er"):
-            raise CameraError(f"The camera didn't accept a command ({text}).")
+            raise Refused(f"The camera didn't accept a command ({text}).")
         return text
 
     def read(self):
         """Where it points: (pan, tilt)."""
-        text = self._ask("#PTV")
+        if self.short:
+            return self._read_short()
+        try:
+            text = self._ask("#PTV")
+        except Refused:                              # not every model knows this one
+            self.short = True
+            return self._read_short()
         m = re.match(r"pTV([0-9A-F]{4})([0-9A-F]{4})([0-9A-F]{3})?", text, re.I)
         if not m:
             raise CameraError(f"The camera's answer makes no sense ({text[:30]}).")
         if m[3]:
             self.zoom = (int(m[3], 16) - 0x555) / (0xFFF - 0x555)
+        return (int(m[1], 16) - 0x8000) / UNITS, (0x8000 - int(m[2], 16)) / UNITS
+
+    def _read_short(self):
+        text = self._ask("#APC")
+        m = re.match(r"aPC([0-9A-F]{4})([0-9A-F]{4})", text, re.I)
+        if not m:
+            raise CameraError(f"The camera's answer makes no sense ({text[:30]}).")
         return (int(m[1], 16) - 0x8000) / UNITS, (0x8000 - int(m[2], 16)) / UNITS
 
     def drive(self, pan, tilt):
@@ -120,7 +138,8 @@ class Camera:
         return False
 
 
-PLACE = (1.5, -14.0, 2.6)    # where the practice camera stands: x, y and height over chests
+# Where practice cameras stand: x, y and height over chests.
+PLACES = ((1.5, -14.0, 2.6), (-8.0, -10.0, 2.2), (9.0, -9.0, 2.4), (0.0, -20.0, 3.4))
 
 
 class PracticeCamera(Camera):
@@ -128,7 +147,8 @@ class PracticeCamera(Camera):
 
     QUICK = 0.75             # not quite typical, so that there is something to sense
 
-    def __init__(self):
+    def __init__(self, number=0):
+        self.place = PLACES[number % len(PLACES)]
         self.host, self.zoom, self.lock = "practice", 0.4, threading.Lock()
         self.zooming = 0
         self.at, self.rate, self.want = [0.0, 4.0], [0.0, 0.0], [0.0, 0.0]
@@ -136,7 +156,7 @@ class PracticeCamera(Camera):
 
     def frame(self, spot):
         """Point straight at someone on the practice stage."""
-        x, y, h = PLACE
+        x, y, h = self.place
         dx, dy = spot[0] - x, spot[1] - y
         with self.lock:
             self._run()

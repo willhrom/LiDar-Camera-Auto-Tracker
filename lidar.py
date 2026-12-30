@@ -151,6 +151,7 @@ class Lidar(_Source):
         buf, turn = bytearray(), []
         last_data = time.monotonic()
         while not self._stop.is_set():
+            time.sleep(0.008)                # crumb by crumb would keep the computer busy for nothing
             data = ser.read(max(1, ser.in_waiting))
             if data:
                 last_data = time.monotonic()

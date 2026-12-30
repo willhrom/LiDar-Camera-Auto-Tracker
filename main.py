@@ -2,8 +2,13 @@
 
 The window shows a page that this program serves to this computer only.
 """
-import json
 import os
+
+for name in ("OPENBLAS", "OMP", "MKL", "VECLIB_MAXIMUM"):    # one core is plenty. Leave the others alone
+    os.environ.setdefault(f"{name}_{'' if name.endswith('MUM') else 'NUM_'}THREADS", "1")
+
+# ruff: noqa: E402
+import json
 import secrets
 import shutil
 import subprocess
@@ -22,7 +27,7 @@ import share
 import stage
 import updates
 
-VERSION = "1.14"
+VERSION = "2.0"
 UI = os.path.join(getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__))), "ui")
 KINDS = {"html": "text/html", "js": "text/javascript", "css": "text/css"}
 
@@ -95,6 +100,15 @@ class Handler(BaseHTTPRequestHandler):
             self.events()
         elif self.where == "/code" and self.server.phone:
             self.reply(200, self.server.phone.code(), "image/svg+xml")
+        elif self.where == "/license":
+            text = ""
+            for name in ("LICENSE", "NOTICES.txt"):
+                try:
+                    with open(os.path.join(os.path.dirname(UI), name), encoding="utf-8") as f:
+                        text += f.read() + "\n\n"
+                except OSError:              # the notices are made when the app is built
+                    pass
+            self.reply(200, text.encode(), "text/plain; charset=utf-8")
         elif self.where == "/ports":
             found = share.find(self.server.show.networks["lidar"])
             names = [name for name, *_ in found]     # one that is on both networks shows up twice
@@ -126,7 +140,7 @@ class Handler(BaseHTTPRequestHandler):
                     shown, beat = state, time.monotonic()
                     self.wfile.write(f"data: {state}\n\n".encode())
                     self.wfile.flush()
-                time.sleep(0.05)
+                time.sleep(0.07)
         except OSError:
             pass
         finally:
@@ -155,7 +169,7 @@ class Handler(BaseHTTPRequestHandler):
         jobs = {"/connect": lambda port: s.connect(port), "/disconnect": s.disconnect, "/share": s.share, "/network": s.network,
                 "/learn": s.learn, "/camera": s.connect_camera, "/measure": s.measure,
                 "/move": s.move, "/zoom": s.zoom, "/mark": s.mark, "/unmark": s.unmark, "/start": s.start,
-                "/hold": s.hold, "/feel": s.feel, "/areas": s.areas, "/shape": s.shape, "/walk": s.walk, "/person": s.follow_person, "/phone": self.phone, "/look": self.server.updater.look, "/update": self.update}
+                "/hold": s.hold, "/addcamera": s.add_camera, "/removecamera": s.remove_camera, "/namecamera": s.name_camera, "/feel": s.feel, "/areas": s.areas, "/shape": s.shape, "/walk": s.walk, "/person": s.follow_person, "/record": s.record, "/phone": self.phone, "/look": self.server.updater.look, "/update": self.update}
         self.run(jobs.get(self.where), size)
 
     def run(self, job, size):
@@ -240,9 +254,9 @@ def selftest():
     threading.Thread(target=server.serve_forever, daemon=True).start()
 
     def ask(path, **args):
-        r = urllib.request.Request(f"http://{server.address}{path}", json.dumps(args).encode(),
+        q = urllib.request.Request(f"http://{server.address}{path}", json.dumps(args).encode(),
                                    {"X-Key": server.key})
-        urllib.request.build_opener(urllib.request.ProxyHandler({})).open(r, timeout=20).read()
+        urllib.request.build_opener(urllib.request.ProxyHandler({})).open(q, timeout=20).read()
 
     def until(test, seconds):
         end = time.monotonic() + seconds
@@ -250,18 +264,19 @@ def selftest():
             if time.monotonic() > end:
                 raise SystemExit("Timed out. " + s.note)
             time.sleep(0.05)
-    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(server.url) as r:
-        assert b"Stage Follow" in r.read()
+    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(server.url) as page:
+        assert b"Stage Follow" in page.read()
     ask("/connect", port="practice")
     until(lambda: s.lidar.status == "scanning" and s.turn, 5)
     ask("/learn")
     until(lambda: s.tracker.background is not None, 15)
+    r = s.rigs[0]
     ask("/camera", host="practice")
     until(lambda: s.tracker.followed, 20)
     end = time.monotonic() + 60
-    while len(s.spots) < 4:                  # whenever the speaker stands somewhere new
+    while len(r.spots) < 4:                  # whenever the speaker stands somewhere new
         p = s.tracker.followed
-        if p and abs(p.speed).max() < 0.15 and all(abs(p.spot - q[:2]).max() > 0.8 for q in s.spots):
+        if p and abs(p.speed).max() < 0.15 and all(abs(p.spot - q[:2]).max() > 0.8 for q in r.spots):
             try:
                 ask("/mark")
             except urllib.error.HTTPError:
@@ -269,19 +284,19 @@ def selftest():
         if time.monotonic() > end:
             raise SystemExit("Couldn't line up. " + s.note)
         time.sleep(0.2)
-    assert s.aim.error < 1, s.note
+    assert r.aim.error < 1, s.note
     ask("/start")
     time.sleep(4)
     off = []
     for _ in range(100):
         p = s.tracker.followed
-        if p and s.at:
-            off.append(abs(s.at[0] - s.aim.angles(p.spot)[0]))
+        if p and r.at:
+            off.append(abs(r.at[0] - r.aim.angles(p.spot)[0]))
         time.sleep(0.05)
-    until(lambda: s.speeds.sensed, 60)       # it depends on how much the speaker walks
+    until(lambda: r.speeds.sensed, 60)       # it depends on how much the speaker walks
     s.close()
-    if not s.speeds.sensed or abs(s.speeds.speed(0, 30) / s.camera.speed(30) / s.camera.QUICK - 1) > 0.25:
-        raise SystemExit(f"The camera's speeds weren't sensed right: {s.speeds.save()}")
+    if not r.speeds.sensed or abs(r.speeds.speed(0, 30) / r.camera.speed(30) / r.camera.QUICK - 1) > 0.25:
+        raise SystemExit(f"The camera's speeds weren't sensed right: {r.speeds.save()}")
     off.sort()
     if len(off) < 50 or off[len(off) // 2] > 2.5:
         raise SystemExit(f"The camera didn't follow: {off[len(off) // 2] if off else None}")

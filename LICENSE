@@ -1,0 +1,53 @@
+STAGE FOLLOW LICENSE
+
+Copyright (c) 2026 willhrom (https://github.com/willhrom). All rights reserved.
+
+"The Software" means Stage Follow: its source code, the finished apps, its icon, its documentation
+and any part of them. "The Owner" means the copyright holder named above.
+
+1. NOT OPEN SOURCE
+   The Software is private property. Being able to see it, for example in a public repository, gives you
+   no right to use it. You may only do what section 2 allows, or what the Owner has agreed to in writing.
+
+2. WHAT YOU MAY DO
+   a. Look at the source code where the Owner has published it.
+   b. Install and run an app that the Owner has given to you or your organization directly, on computers
+      that you or your organization control, for as long as the Owner allows it.
+   Where the Owner publishes it on a website whose terms give that site's users certain rights, such as
+   viewing and forking a public repository there, you have those rights on that site, and no others.
+
+3. WHAT YOU MAY NOT DO WITHOUT WRITTEN PERMISSION
+   a. Run the Software, at an event or anywhere else, unless section 2b covers you.
+   b. Copy, share, publish, sell, rent, lend, host or sublicense it.
+   c. Change it, translate it, or make anything that is based on it or contains parts of it.
+   d. Take it apart to learn how it works, except where the law gives you that right regardless.
+   e. Use it to build or train a competing product or an artificial intelligence system.
+   f. Remove or change this license, the copyright notice or the Owner's name.
+
+4. OWNERSHIP
+   You get permission to use the Software, not ownership of it. The Owner keeps every right that isn't
+   expressly given here. If you send the Owner ideas or changes, the Owner may use them freely.
+
+5. ENDING
+   Your permission ends by itself if you break this license, and ends when the Owner says so in writing.
+   You must then stop using the Software and delete your copies. Sections 3, 4, 6 and 7 continue.
+
+6. NO WARRANTY
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING
+   MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. It moves real equipment. You
+   are responsible for watching it, for keeping people clear of moving cameras, and for having another way
+   to control the camera.
+
+7. LIMIT OF LIABILITY
+   TO THE EXTENT THE LAW ALLOWS, THE OWNER IS NOT LIABLE FOR ANY DAMAGE FROM THE SOFTWARE OR ITS USE,
+   INCLUDING DAMAGED EQUIPMENT, LOST RECORDINGS, INTERRUPTED EVENTS AND LOST INCOME, EVEN IF THE OWNER WAS
+   TOLD THAT IT COULD HAPPEN.
+
+8. OTHER PEOPLE'S SOFTWARE
+   The finished apps contain software by others, under their own licenses. Those are listed in the notices
+   that come with the app, and this license doesn't limit the rights they give you.
+
+9. IF A PART DOESN'T HOLD
+   If a court finds that a part of this license can't be enforced, the rest still applies.
+
+To ask for permission, contact the Owner through https://github.com/willhrom.

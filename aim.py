@@ -96,22 +96,27 @@ class Operator:
     """Does what a good camera operator does: small steps don't move the shot, and when it
     does move, it gets going gently, keeps up, and eases to a stop without backing up."""
 
-    GRAB = 1.7               # how firmly it closes the distance, per second
-    CATCH = 2.6              # m/s: how much faster than the speaker it may go to catch up
-    BACK = 0.23              # m/s: how fast it drifts back after sliding past. Not noticeable
-    PUSH = 3.9               # m/s2: how fast it gets going and slows down
-    SOON = 0.28               # seconds: how early it goes along with someone who walks off
-    CALM = 0.34              # m/s: slower than this counts as standing
+    GRAB = 1.48               # how firmly it closes the distance, per second
+    CATCH = 3.66              # m/s: how much faster than the speaker it may go to catch up
+    BACK = 0.33              # m/s: how fast it drifts back after sliding past. Not noticeable
+    PUSH = 4.92               # m/s2: how fast it gets going and slows down
+    FIRM = 10.18               # how firmly it takes on the pace it wants, per second
+    SOFT = 60              # m/s3: how softly every push begins and ends
+    HURRY = 3.7              # how much of that it gives up to catch up with someone far off
+    LOOSE = 0.15             # metres: how much more it lets pass while an arm is out
+    SOON = 0.34               # seconds: how early it goes along with someone who walks off
+    CALM = 0.26              # m/s: slower than this counts as standing
 
     def __init__(self):
-        self.slack = 0.35            # metres they may move before the shot does
+        self.slack = 0.25            # metres they may move before the shot does
         self.ease = 0.35              # seconds. More is calmer, and further behind
-        self.lead = 0.04             # seconds that lidar and camera are late together
+        self.lead = -0.07            # seconds that it looks ahead, or trails by if below 0. Trailing a
+                                     # little is what keeps it from sliding past
         self.reset(None)
 
     def reset(self, spot):
         self.spot = None if spot is None else np.array(spot, float)
-        self.speed = np.zeros(2)
+        self.speed, self.push = np.zeros(2), np.zeros(2)
         self.anchor, self.moving, self.rest = self.spot, False, 0.0
 
     def settle(self):
@@ -119,8 +124,10 @@ class Operator:
         self.moving, self.rest = False, 0.0
         self.anchor = self.spot + self.speed * self.ease / 3
 
-    def step(self, spot, speed, age, t):
-        """Where the shot should be now, given where they are. Returns (spot, speed)."""
+    def step(self, spot, speed, age, t, armed=0.0):
+        """Where the shot should be now, given where they are. Returns (spot, speed).
+
+        armed: whether they stand there with an arm out, 0 to 1. That can look like a step."""
         speed = np.asarray(speed, float)
         quick = float(np.hypot(*speed))
         goal = np.asarray(spot, float) + speed * min(age + self.lead, 0.6)
@@ -128,8 +135,8 @@ class Operator:
             self.reset(goal)
         if not self.moving:
             # Off they go: don't wait until they've left if they are clearly walking.
-            soon = goal - self.anchor + speed * (self.SOON if quick > 0.5 else 0.0)
-            if max(np.hypot(*(goal - self.anchor)), np.hypot(*soon)) > self.slack:
+            soon = goal - self.anchor + speed * (self.SOON if quick > 0.5 + 0.4 * armed else 0.0)
+            if max(np.hypot(*(goal - self.anchor)), np.hypot(*soon)) > self.slack + self.LOOSE * armed:
                 self.moving = True
         want = np.zeros(2)
         if self.moving:
@@ -142,15 +149,23 @@ class Operator:
             else:
                 pace = np.zeros(2) if standing else speed
                 # Never close in faster than it can still brake for.
-                close = min(self.GRAB * far, math.sqrt(self.PUSH * far), self.CATCH)
+                close = min(self.GRAB * far, math.sqrt(self.PUSH * far * 0.7), self.CATCH)
                 if standing and left @ self.speed <= 0:
                     close = min(close, self.BACK)
                 want = pace + left * (close / max(far, 1e-6))
-        push = (want - self.speed) * 3 / max(self.ease, 0.1)
-        size, most = float(np.hypot(*push)), self.PUSH * 0.6 / max(self.ease, 0.1)
+        calm, off = 0.35 / max(self.ease, 0.1), float(np.hypot(*(goal - self.spot))) if self.moving else 0.0
+        push = (want - self.speed) * self.FIRM * calm
+        size, most = float(np.hypot(*push)), (self.PUSH + self.HURRY * max(0.0, off - 0.5)) * calm
         if size > most:
             push *= most / size
-        self.speed = self.speed + push * t
+        # The push itself comes and goes gently, or one would see every start and stop. The further
+        # off they are, the less that matters.
+        turn = push - self.push
+        size, most = float(np.hypot(*turn)), (self.SOFT + self.HURRY * 12 * off) * calm * calm * t
+        if size > most:
+            turn *= most / size
+        self.push = self.push + turn
+        self.speed = self.speed + self.push * t
         self.spot = self.spot + self.speed * t
         return self.spot, self.speed
 
@@ -159,17 +174,35 @@ class Steer:
     """Turns wanted angles into speeds, using where the camera says it is."""
 
     GAIN = 2.0               # how eagerly it corrects, per second. Less for a camera that answers late
+    PATIENT = 1.0            # how much of the camera's delay it allows for
+    RUSH = 0.7               # and how much of it is made up for by asking earlier
     TOP = 45.0               # degrees a second, never faster
 
     def __init__(self, speeds):
         self.speeds = speeds
         self.resting = [True, True]
         self.last = None
+        self.asked, self.clock = [], 0.0     # where it was to point, and when
+
+    def _due(self, want):
+        """Where the camera should point by now. It always answers a bit late, and taking that for
+        being behind would only make it rush, and then slide past."""
+        self.asked = [a for a in self.asked if self.clock - a[0] < 1.0] + [(self.clock, tuple(want))]
+        when = self.clock - self.speeds.delay * self.PATIENT
+        if when <= self.asked[0][0]:
+            return self.asked[0][1]
+        for (a, x), (b, y) in zip(self.asked, self.asked[1:]):
+            if a <= when <= b:
+                k = (when - a) / max(b - a, 1e-9)
+                return tuple(p + ((q - p + 180) % 360 - 180) * k for p, q in zip(x, y))
+        return self.asked[-1][1]
 
     def steps(self, want, rates, at, t=0.0):
         out = []
+        self.clock += t
+        want = self._due(want)
         late = self.speeds.delay
-        eager, ahead = min(self.GAIN, 0.3 / late), min(0.18, max(0.02, 0.8 * (late - 0.03)))
+        eager, ahead = min(self.GAIN, 0.3 / late), min(0.18, max(0.0, self.RUSH * (late - 0.03)))
         # Ask for the speed it will need by the time it gets there.
         gain = [0.0, 0.0] if self.last is None or t < 0.01 else [(r - b) / t for r, b in zip(rates, self.last)]
         self.last = tuple(rates)

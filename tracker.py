@@ -88,18 +88,37 @@ def middle(points):
     return np.mean([(points[g].min(axis=0) + points[g].max(axis=0)) / 2 for g in parts], axis=0)
 
 
+CELL, HALF_GRID = 0.04, 17
+GRID = np.stack(np.meshgrid(*[np.arange(-HALF_GRID, HALF_GRID + 1) * CELL] * 2, indexing="ij"))
+
+
+def spread(size):
+    """A matrix that blurs one side of the grid."""
+    d = (np.arange(2 * HALF_GRID + 1)[:, None] - np.arange(2 * HALF_GRID + 1)) * CELL
+    m = np.exp(-(d / max(size, 0.012)) ** 2 / 2)
+    return m / m.sum(axis=0)
+
+
 class Person:
     """One tracked person: where they are and how they move."""
 
     HALF = 0.14              # metres: half as wide as a trunk
     DEEP = 0.14              # how far off a trunk's surface a reading may be
-    HOLD = 0.25              # how much it takes to believe that the trunk isn't where it was expected
+    LATELY = 0.2             # seconds that count for noticing that they slow down
+    GRACE = 0.0             # and how much slower than usual still is no slowing down
+    WEIGH = 10.0              # how much one turn of the lidar counts against what was believed
+    STAY = 0.02              # metres that a trunk strays from its pace within a tenth of a second
+    LEAP = 0.20              # and when it does something sudden,
+    RARE = 0.30              # which happens this often
+    DOUBT = 3.0              # and with an arm out, when much looks like a trunk
+    SHY = 0.1                # but with an arm out, what looks sudden is mostly the arm
+    WALK = 0.4               # m/s: from here on they surely walk
+    REACH = 0.5              # metres: wider than this, an arm is out
     HIDDEN = 0.35             # what a reading in front of the trunk counts
     THROUGH = 2.0            # what one behind its surface counts against it
-    CALM = 0.7               # how much of the pace to expect of someone who hardly moves
-    SIDE, NEARER = np.meshgrid(np.arange(-0.66, 0.67, 0.03), np.arange(-0.54, 0.55, 0.04))
+    CALM = 0.5               # how much of the pace to expect of someone who hardly moves
 
-    PUSH = 2.3               # m/s2: how suddenly people speed up or turn
+    PUSH = 3.2               # m/s2: how suddenly people speed up or turn
     JOLT = 11.0               # how much less it then trusts what it knew
     ODD = 3.0                # how unlikely a reading is before it means a change of pace
     BLUR = 0.07              # metres: how far off one measurement is. Legs swing.
@@ -111,6 +130,9 @@ class Person:
         self.seen, self.last, self.born = 1, when, when
         self.sure = False
         self.wide = 0.3              # the widest part that is usually seen of them
+        self.armed = 0.0             # 0 to 1: whether they stand there with an arm out
+        self.steps = []              # where they were seen lately: (when, spot)
+        self.belief, self.weighed = None, when       # where their trunk may be
         self.beside = None           # whom they first appeared right next to
 
     def go(self, when):
@@ -129,33 +151,63 @@ class Person:
     def trunk(self, points):
         """The middle of their trunk. Hands and arms, wherever they reach, don't count.
 
-        It tries a body-sized surface at many places and takes the one that explains the most
-        readings, but only leaves the expected place for a good reason."""
+        It keeps weighing every place where the trunk may be. An arm that comes up can look like
+        a trunk too, but the real one has been there all along, and that's not forgotten."""
         parts = groups(points, 0.16)
         wide = max(np.hypot(*np.ptp(points[g], axis=0)) for g in parts)
         self.wide += 0.1 * (wide - self.wide)
         if self.wide < 0.2:                          # low down: these are legs
+            self.belief, self.armed = None, 0.0
             return middle(points)
-        far = max(float(np.hypot(*self.x[:2])), 0.3)
-        out = self.x[:2] / far                       # away from the lidar
+        t = min(max(self.when - self.weighed, 0.02), 0.5)
+        # With an arm out while they stand, much looks like a trunk, and what looks sudden is the arm.
+        reach = float(np.hypot(*np.ptp(points, axis=0)))
+        doubt = min(1.0, max(0.0, (reach - self.REACH) / 0.1)) * max(0.0, 1 - np.hypot(*self.x[2:]) / self.WALK)
+        self.armed = max(doubt, self.armed - t / 0.6)
+        self.weighed = self.when
+        if self.belief is None:
+            self.origin = self.x[:2].copy()
+            self.belief = np.exp(-(GRID ** 2).sum(axis=0) / (2 * 0.2 ** 2))
+        else:
+            pace = np.hypot(*self.x[2:])             # arms can fake a slow drift
+            self.origin = self.origin + self.x[2:] * t * (1 - (1 - self.CALM) * max(0, 1 - pace / 0.5))
+            b, near, far = self.belief, *(spread(size * (t / 0.1) ** 0.5) for size in (self.STAY, self.LEAP))
+            rare = self.RARE * (1 + (self.SHY - 1) * doubt)
+            self.belief = (1 - rare) * near @ b @ near.T + rare * far @ b @ far.T
+        fit = self._fit(points)
+        self.belief = self.belief * np.exp((self.WEIGH + (self.DOUBT - self.WEIGH) * doubt) * (fit - fit.max())) + 1e-6
+        self.belief /= self.belief.sum()
+        k = np.unravel_index(self.belief.argmax(), self.belief.shape)
+        top = GRID[:, k[0], k[1]]
+        close = self.belief * (((GRID - top[:, None, None]) ** 2).sum(axis=0) < 0.15 ** 2)
+        spot = self.origin + (GRID * close).sum(axis=(1, 2)) / close.sum()
+        # Keep them in the middle of the grid.
+        move = np.round(top / CELL).astype(int)
+        if np.abs(move).max() > 3:
+            full = np.full_like(self.belief, 1e-7)
+            a, b = (slice(max(0, -m), HALF_GRID * 2 + 1 - max(0, m)) for m in move)
+            c, d = (slice(max(0, m), HALF_GRID * 2 + 1 - max(0, -m)) for m in move)
+            full[a, b] = self.belief[c, d]
+            self.belief, self.origin = full, self.origin + move * CELL
+        return spot
+
+    def _fit(self, points):
+        """How well a trunk at each place of the grid explains the readings: up to 1."""
+        far = max(float(np.hypot(*self.origin)), 0.3)
+        out = self.origin / far                      # away from the lidar
         side = np.array([out[1], -out[0]])
-        pace = np.hypot(*self.x[2:])                 # arms can fake a slow drift
-        base = self.x[:2] - self.x[2:] * 0.1 * (1 - self.CALM) * max(0, 1 - pace / 0.5)
-        rel = points - base
-        x, r = rel @ side, rel @ out
-        dx = np.abs(x[:, None, None] - self.SIDE)
-        dr = r[:, None, None] - self.NEARER - 0.08 * np.minimum(dx / self.HALF, 1.2) ** 2
+        rel = points - self.origin
+        dx = np.abs((rel @ side)[:, None, None] - np.tensordot(side, GRID, 1))
+        dr = (rel @ out)[:, None, None] - np.tensordot(out, GRID, 1) - 0.08 * np.minimum(dx / self.HALF, 1.2) ** 2
         there = np.clip((self.HALF + 0.05 - dx) / 0.08, 0, 1)
         fits = np.exp(-(dr / self.DEEP) ** 2 / 2)
         # An arm in front may hide the trunk. But nothing can be seen through it.
         fits = there * np.where(dr < 0, np.maximum(fits, self.HIDDEN), fits - self.THROUGH * np.clip(dr / self.DEEP - 1, 0, 1))
         due = max(2.0, 2 * self.HALF / max(far * STEP, 0.02))
-        good = np.minimum(fits.sum(axis=0) / due, 1.0)
-        score = good - self.HOLD * (self.SIDE ** 2 + self.NEARER ** 2) / 0.09
-        k = np.unravel_index(score.argmax(), score.shape)
-        return base + self.SIDE[k] * side + self.NEARER[k] * out
+        return np.clip(fits.sum(axis=0) / due, -1, 1)
 
     def see(self, spot, count):
+        self.steps = [s for s in self.steps if self.when - s[0] < 0.45] + [(self.when, np.array(spot, float))]
         R = np.eye(2) * (self.BLUR ** 2) * (1 + 3 / max(count, 1))
         off = np.asarray(spot) - self.x[:2]
         S = self.P[:2, :2] + R
@@ -179,6 +231,16 @@ class Person:
     @property
     def speed(self):
         return self.x[2:]
+
+    @property
+    def pace(self):
+        """Their speed, but quick to notice that they slow down. The shot would slide past them."""
+        v, size = self.x[2:], float(np.hypot(*self.x[2:]))
+        late = [s for s in self.steps if self.when - s[0] < self.LATELY + 0.05]
+        if size < 0.2 or len(late) < 2 or late[-1][0] - late[0][0] < 0.05:
+            return v
+        way = float((late[-1][1] - late[0][1]) @ v) / size / (late[-1][0] - late[0][0])
+        return v * min(1.0, max(0.0, way / size + self.GRACE))
 
 
 class Tracker:
@@ -260,13 +322,16 @@ class Tracker:
         sure = [p for p in self.people if p.sure]
         mine = next((p for p in sure if p.number == self.target), None)
         if mine and when - mine.last > 0.25:
-            # Someone who appears right where they vanished is them, not somebody new.
-            for p in self.people:
-                if p is not mine and (p.born >= mine.last - 0.3 or p.beside == mine.number) and p.seen >= 2 and when - p.last < 0.15 \
-                        and np.hypot(*(p.spot - mine.spot)) < 0.8 + 1.2 * min(when - mine.last, 1.5):
-                    self.people = [q for q in self.people if q is not mine]
-                    p.number, p.sure, mine = mine.number, True, p
-                    break
+            # Someone who appears after they vanished is them: right there at once, and further off
+            # if nobody else turned up.
+            gone = when - mine.last
+            new = [p for p in self.people if p is not mine and when - p.last < 0.15 and p.seen >= 2
+                   and (p.born >= mine.last - 0.3 or p.beside == mine.number)]
+            new.sort(key=lambda p: np.hypot(*(p.spot - mine.spot)))
+            away = np.hypot(*(new[0].spot - mine.spot)) if new else 99
+            if away < 0.8 + 1.2 * min(gone, 1.5) or len(new) == 1 and new[0].seen >= 4 and away < 1.5 + 2.5 * gone:
+                self.people = [q for q in self.people if q is not mine]
+                new[0].number, new[0].sure, mine = mine.number, True, new[0]
         if mine:
             self.where = mine.spot.copy()
             self.lost_since = None if when - mine.last < 0.35 else self.lost_since or when
@@ -281,7 +346,7 @@ class Tracker:
             if len(close) == 1:
                 self.follow(close[0].number)
                 return
-        if self.auto and len(there) == 1 and (self.target is None or when - self.lost_since > 3):
+        if self.auto and len(there) == 1 and (self.target is None or when - self.lost_since > 1):
             self.follow(there[0].number)
 
     def follow(self, number):

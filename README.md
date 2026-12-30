@@ -1,7 +1,7 @@
 # Stage Follow
 
-Keeps a Panasonic AW-UE150A on the speaker, using a Slamtec RPLIDAR C1 at the edge of the stage.
-The lidar knows where people stand whatever the light does, and the camera is steered by speed, so
+Keeps up to four Panasonic PTZ cameras, such as the AW-UE150 and the AW-UE50, on the speaker, using a Slamtec RPLIDAR C1 at the edge of the stage.
+The lidar knows where people stand whatever the light does, and the cameras are steered by speed, so
 that it starts, keeps up and stops smoothly. For Windows, Mac and Linux.
 
 ## Install
@@ -18,12 +18,39 @@ Get the file for your computer from **Releases**.
 - **Linux:** unpack the `.tar.gz` and open `Stage-Follow`. It needs Chrome, Chromium, Edge or another
   browser. To use the lidar, run `sudo usermod -aG dialout $USER` once, then log out and in.
 
+## Several cameras
+
+Click **Add another camera** under step 2, up to four. Each has its own name, address, line-up, zoom and shot
+style, so one can be tight and another calm. All of them follow the same person.
+
+- The tabs choose which camera the setup is about. The keys 1 to 4 do the same.
+- The big button and the space bar are for all cameras that are ready. The buttons above it are for one camera:
+  let one hold, and frame it by hand, while the others keep following.
+- Every camera has to be lined up from where it stands. Someone who stands still can have the spot saved for
+  one camera after the other. The phone remote has a button for each camera.
+- If one camera stops answering, the others carry on.
+- The next time you open the app, it connects to the cameras by itself. That doesn't move them.
+
 ## Lining up alone, with a phone
 
 In step 4, click **Do this from your phone** and scan the code. The phone has to be on the same network as the
 computer. Then stand on a spot, frame yourself with the arrows and the zoom while you watch a screen that shows the shot,
 and tap **Save this spot**. The phone can also start following and hold. It can't change the rest of the
 setup. If the phone loses its connection, the camera stops turning. While it follows, it keeps following.
+
+## When something looks wrong
+
+Click **Save a recording** at the bottom of the setup, right after it happened. It saves the last 90 seconds in
+Downloads: what the lidar saw, the setup of the stage and where the camera pointed. There's no picture, no sound
+and no password in it.
+
+- The shot slides past someone who stops: lower **Look ahead** under **Fine-tune**. If it trails too far behind,
+  raise it.
+
+## Next to other programs
+
+It's made to share a computer, for example with the one that plays your tracks. On the computer it was tested on,
+it used less than a tenth of one processor core and about 65 MB of memory with four cameras, plus the window.
 
 ## A computer on two networks
 
@@ -108,3 +135,8 @@ If the lidar gets moved, learn the empty stage again and line up again.
 
 `python3 -m unittest test_stage` runs the tests, and `python3 shows.py`
 plays 20 simulated shows and scores the shot. GitHub builds the apps on every upload.
+
+## License
+
+Stage Follow isn't open source. All rights are reserved: see [LICENSE](LICENSE). The finished app also contains
+software by others. Their licenses are in the app, under **License**.

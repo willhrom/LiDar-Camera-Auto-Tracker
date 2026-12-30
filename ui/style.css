@@ -57,6 +57,9 @@ summary { color: var(--soft); font-size: 13px; padding: 2px 0; } summary:hover {
 #spots { list-style: none; margin: 0; padding: 0; } #spots li { display: flex; justify-content: space-between; align-items: center; padding: 1px 0; }
 #spots button { padding: 4px 0 4px 12px; background: none; color: var(--soft); font-size: 13px; } #spots button:hover { color: var(--text); }
 
+#cams { padding: 14px 20px; border-bottom: 1px solid var(--line); display: grid; gap: 10px; } #add { justify-self: start; padding: 0; font-size: 13px; }
+#tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; } #tabs button { padding: 8px 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--soft); }
+#tabs button[aria-pressed=true] { color: var(--house); font-weight: 600; }
 #shotStep { padding: 18px 20px 28px; display: grid; gap: 12px; }
 .choice { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; padding: 2px; border-radius: 9px; background: var(--house); }
 .choice button { padding: 7px 0; border-radius: 7px; background: none; color: var(--soft); } .choice button:hover:not(:disabled) { background: none; color: var(--text); }
@@ -65,7 +68,7 @@ summary { color: var(--soft); font-size: 13px; padding: 2px 0; } summary:hover {
 #shotStep details input { grid-column: 1 / -1; margin: 6px 0 0; }
 
 #about { padding: 16px 20px 24px; border-top: 1px solid var(--line); display: grid; gap: 10px; }
-#look { justify-self: start; padding: 0; font-size: 13px; } #offer { display: grid; gap: 10px; } #about a { color: var(--text); }
+#links { display: flex; flex-wrap: wrap; gap: 8px 18px; } #about b { font-weight: 600; } #links button { padding: 0; font-size: 13px; } #licenseText { margin: 0; max-height: 260px; overflow: auto; white-space: pre-wrap; font: 11px/1.45 ui-monospace, Menlo, Consolas, monospace; color: var(--soft); background: var(--house); border-radius: 8px; padding: 10px; user-select: text; -webkit-user-select: text; } #offer { display: grid; gap: 10px; } #about a { color: var(--text); }
 
 main { display: grid; grid-template-rows: minmax(0, 1fr) auto; height: 100vh; min-width: 0; position: relative; }
 #view { width: 100%; height: 100%; display: block; min-height: 0; } #view:focus { outline: none; }
@@ -76,6 +79,13 @@ footer { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 22
 #go:hover:not(:disabled) { background: #63e3a1; } #go:active:not(:disabled) { background: #36ba76; }
 #go.on, #go.on:hover:not(:disabled) { background: var(--text); color: var(--house); }
 #go:disabled { background: var(--raise); color: var(--soft); opacity: 1; }
+#rigs { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; }
+#rigs button { --state: #59636d; display: grid; grid-template-columns: 1fr auto; gap: 1px 10px; padding: 8px 12px 10px; text-align: left; border-left: 3px solid var(--state); border-radius: 6px; }
+#rigs button:disabled { opacity: 1; color: var(--soft); } #rigs b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#rigs [data-state=follow] { --state: var(--go); } #rigs [data-state=wait] { --state: var(--wait); } #rigs [data-state=alarm] { --state: var(--alarm); }
+#rigs .does { grid-column: 1 / -1; font-size: 13px; color: var(--soft); } #rigs [data-state] .does { color: var(--state); } #rigs .act { font-size: 13px; color: var(--soft); } #rigs button:disabled .act { visibility: hidden; }
+#rigs .off { grid-column: 1 / -1; position: relative; height: 6px; margin-top: 6px; border-radius: 3px; background: linear-gradient(90deg, transparent calc(50% - 1px), #6b757e 0 calc(50% + 1px), transparent 0), var(--house); }
+#rigs .off i { position: absolute; left: 50%; width: 6px; height: 6px; margin-left: -3px; border-radius: 50%; background: var(--text); }
 kbd { font: inherit; font-size: 12px; font-weight: 400; opacity: .75; }
 #words strong { display: block; font-size: 22px; line-height: 1.25; font-weight: 600; letter-spacing: -.01em; }
 body[data-state] footer { border-color: var(--state); }

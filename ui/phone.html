@@ -19,6 +19,7 @@ button:active:not(:disabled), button.down { background: var(--press); } button:d
 #status { font-size: 21px; line-height: 1.25; font-weight: 600; } #note { color: var(--soft); font-size: 14px; margin-top: 4px; } #note.warn { color: var(--alarm); } #note.good { color: var(--go); }
 [data-state=follow] #status { color: var(--go); } [data-state=wait] #status { color: var(--wait); } [data-state=alarm] #status { color: var(--alarm); }
 #map { width: 112px; height: 92px; }
+#cams { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; } #cams button { min-height: 46px; font-size: 14px; line-height: 1.2; font-weight: 400; padding: 4px 6px; overflow: hidden; color: var(--soft); } #cams button[aria-pressed=true] { background: var(--text); color: var(--house); font-weight: 600; } #cams .on:not([aria-pressed=true]) { color: var(--go); }
 #pad { flex: 1; min-height: 250px; max-height: 400px; display: grid; grid-template: repeat(3, 1fr) / repeat(3, 1fr); gap: 8px; }
 #pad button { display: grid; place-items: center; touch-action: none; } #pad svg, #zoom svg { width: 38px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
 #up { grid-area: 1 / 1 / 2 / 4; } #left { grid-area: 2 / 1; } #right { grid-area: 2 / 3; } #down { grid-area: 3 / 1 / 4 / 4; }
@@ -32,6 +33,7 @@ button:active:not(:disabled), button.down { background: var(--press); } button:d
 </head>
 <body>
 <div id="top"><div><div id="status" role="status">Connecting…</div><div id="note"></div></div><canvas id="map" aria-label="The stage from above, with the saved spots and you"></canvas></div>
+<div id="cams" role="group" aria-label="Which camera" hidden></div>
 <div id="pad" aria-label="Turn the camera">
   <button id="up" data-way="0,1" aria-label="Tilt up"><svg viewBox="0 0 20 20"><path d="M4 13l6-6 6 6"/></svg></button>
   <button id="left" data-way="-1,0" aria-label="Pan left"><svg viewBox="0 0 20 20"><path d="M13 4l-6 6 6 6"/></svg></button>
@@ -45,8 +47,9 @@ button:active:not(:disabled), button.down { background: var(--press); } button:d
 <script>
 "use strict";
 const $ = id => document.getElementById(id), key = new URLSearchParams(location.search).get("k");
-let s = null, said = "", kind = "", until = 0, heard = 0;
+let cam = 0, camsShown = "", s = null, said = "", kind = "", until = 0, heard = 0;
 async function ask(path, args = {}) {
+  args = { cam, ...args };
   let r; try { r = await fetch(path, { method: "POST", headers: { "X-Key": key }, body: JSON.stringify(args) }); } catch { tell("No connection to the computer.", "warn"); return false; }
   if (!r.ok) tell((await r.json().catch(() => ({}))).error || "That didn't work.", "warn"); return r.ok;
 }
@@ -69,11 +72,11 @@ addEventListener("click", e => { if (e.isTrusted && e.detail && done && performa
 /* Turning: say so again and again while a finger is down. The camera stops by itself if that ends. */
 let queue = Promise.resolve(), waiting = 0;              // one after another, or a stop could overtake a start
 function inTurn(path, args, must) { if (waiting && !must) return; waiting++; queue = queue.then(() => ask(path, args)).finally(() => waiting--); }
-const SPEEDS = [["Slow", 9], ["Normal", 20], ["Fast", 34]]; let pace = 1, turning = null, held = null;
+const SPEEDS = [["Slow", 9], ["Normal", 20], ["Fast", 34]]; let pace = 1, turning = null, held = null, heldBy = 0;
 $("speed").onclick = () => { pace = (pace + 1) % 3; $("speedName").textContent = SPEEDS[pace][0]; };
-function stop() { if (!turning) return; clearInterval(turning); turning = null; held.classList.remove("down"); held.dataset.zoom ? inTurn("/zoom", { speed: 0 }, true) : inTurn("/move", { pan: 0, tilt: 0 }, true); }
+function stop() { if (!turning) return; clearInterval(turning); turning = null; held.classList.remove("down"); held.dataset.zoom ? inTurn("/zoom", { cam: heldBy, speed: 0 }, true) : inTurn("/move", { cam: heldBy, pan: 0, tilt: 0 }, true); }
 document.querySelectorAll("[data-way], [data-zoom]").forEach(b => {
-  b.onpointerdown = e => { e.preventDefault(); stop(); b.setPointerCapture(e.pointerId); held = b; b.classList.add("down"); const go = first => { if (b.dataset.zoom) return inTurn("/zoom", { speed: b.dataset.zoom * SPEEDS[pace][1] }, first === true); const [x, y] = b.dataset.way.split(","); inTurn("/move", { pan: x * SPEEDS[pace][1], tilt: y * SPEEDS[pace][1] }, first === true); }; go(true); turning = setInterval(go, 200); };
+  b.onpointerdown = e => { e.preventDefault(); stop(); b.setPointerCapture(e.pointerId); held = b; const at = heldBy = cam; b.classList.add("down"); const go = first => { if (b.dataset.zoom) return inTurn("/zoom", { cam: at, speed: b.dataset.zoom * SPEEDS[pace][1] }, first === true); const [x, y] = b.dataset.way.split(","); inTurn("/move", { cam: at, pan: x * SPEEDS[pace][1], tilt: y * SPEEDS[pace][1] }, first === true); }; go(true); turning = setInterval(go, 200); };
   b.onpointerup = b.onpointercancel = b.onlostpointercapture = stop;
 });
 addEventListener("contextmenu", e => e.preventDefault()); addEventListener("blur", stop); document.addEventListener("visibilitychange", () => document.hidden ? stop() : listen());
@@ -82,11 +85,18 @@ $("mark").onclick = async () => { saving = true; show(); const before = s.spots.
 $("unmark").onclick = () => ask("/unmark", { number: s.spots.length - 1 });
 $("go").onclick = () => ask(s.following ? "/hold" : "/start");
 
+function one() { cam = Math.min(cam, s.cameras.length - 1); Object.assign(s, s.cameras[cam]); }
+function cameras() {
+  const many = s.cameras.length > 1, text = JSON.stringify(s.cameras.map(c => c.name)); $("cams").hidden = !many;
+  if (text !== camsShown) { camsShown = text; $("cams").replaceChildren(...s.cameras.map((c, k) => { const b = document.createElement("button"); b.textContent = c.name; b.onclick = () => { stop(); cam = k; one(); until = 0; show(); }; return b; })); }
+  s.cameras.forEach((c, k) => { const b = $("cams").children[k]; b.ariaPressed = k === cam; b.classList.toggle("on", c.following); });
+}
 function show() {
   const quiet = Date.now() - heard > 3000, p = s?.people.find(p => p.target), loud = Date.now() < until;
   $("note").textContent = loud ? said : s && !quiet ? s.note : ""; $("note").className = loud ? kind : s?.warn ? "warn" : "";
   if (!s || quiet) { document.body.dataset.state = "alarm"; $("status").textContent = s ? "No connection to the computer" : "Connecting…"; $("mark").disabled = true; return; }
-  const n = s.spots.length, missing = !s.lidar ? "The lidar isn't connected" : !s.learned ? "Learn the empty stage first" : !s.camera ? "Connect the camera first" : s.trouble ? "The camera isn't answering" : "", there = p && !p.hidden;
+  cameras();
+  const n = s.spots.length, missing = !s.lidar ? "The lidar isn't connected" : !s.learned ? "Learn the empty stage first" : !s.camera ? "This camera isn't connected yet" : s.trouble ? "The camera isn't answering" : "", there = p && !p.hidden;
   $("status").textContent = s.following ? (missing || (there ? "Following you" : "Lost you. Holding the shot.")) : missing || (!p ? "Step onto the stage" : !there ? "The lidar can't see you here" : n < 3 ? `Stand still, frame yourself, save. ${n} of 3` : `${n} spots saved`);
   document.body.dataset.state = missing ? "alarm" : s.following ? (there ? "follow" : "wait") : "";
   document.body.toggleAttribute("data-on", s.following);
@@ -105,7 +115,7 @@ function draw(me) {
   if (me) { g.fillStyle = s.following ? "#46d48a" : "#fff"; g.beginPath(); g.arc(...px(me.x, me.y), 5, 0, 7); g.fill(); }
 }
 let events = null;
-function listen() { events?.close(); events = new EventSource(`/events?k=${key}`); events.onmessage = e => { heard = Date.now(); s = JSON.parse(e.data); show(); }; events.onerror = () => { if (events.readyState === 2) setTimeout(listen, 1500); }; }
+function listen() { events?.close(); events = new EventSource(`/events?k=${key}`); events.onmessage = e => { heard = Date.now(); s = JSON.parse(e.data); one(); show(); }; events.onerror = () => { if (events.readyState === 2) setTimeout(listen, 1500); }; }
 listen(); setInterval(show, 1000);
 </script>
 </body>

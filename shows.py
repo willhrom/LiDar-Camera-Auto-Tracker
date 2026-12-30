@@ -12,7 +12,7 @@ import numpy as np
 
 import aim
 import camera
-import stage
+import rig
 import tracker
 
 FT = 0.3048
@@ -92,6 +92,7 @@ def shows(seed=0):
         ("Sluggish camera", W(pacing(1.1, 1.5, 10)), {"lag": 0.22, "wrong": 0.25}),
         ("Sloppy line-up", W(talk), {"sloppy": 0.12}),
         ("Runs on, then talks", W([(0.5, 2.0, 2.6, 8), (2.4, 2.4, 1.0, 6), (0.0, 2.0, 1.0, 5)], start=(-4.7, 4.0), begin=3), {}),
+        ("Out of sight while walking", W([(3.0, 2.4, 1.2, 4), (-0.6, 2.6, 1.3, 4), (2.8, 2.0, 1.4, 4), (0.0, 2.2, 1.2, 4)]), {"hide": ((3.2, 1.2), (9.6, 1.8), (17.0, 1.5))}),
         ("A whole talk", W(talk + [(-1.6, 2.2, 1.0, 9)] + pacing(1.2, 2, 6) + talk),
          {"others": [W([(4.4, 5.2, 1.1, 0)], start=(-4.4, 5.0), begin=j(20)), W([(3.8, 0.7, 1.2, 0)], start=(-4.0, 0.7), begin=j(50))], "drop": 0.3, "late": 0.02}),
     ]
@@ -103,20 +104,21 @@ class Show:
 
     def __init__(self, walk, seed=0, others=(), drop=0.03, shin=False, stool=None, late=0.004, gaps=(),
                  lag=0.09, wrong=0.06, sloppy=0.03, tall=False, box=None, sense=True, hands=True,
-                 height=HEIGHT, tall_person=1.75):
+                 height=HEIGHT, tall_person=1.75, hide=()):
         self.rng = np.random.default_rng(seed)
         self.walk, self.others, self.drop, self.shin, self.stool = walk, others, drop, shin, stool
         self.late, self.gaps, self.lag = late, gaps, lag
         self.solid = WALLS + (LECTERN if shin or tall else [])     # chest high, the lidar sees over it
-        self.s = object.__new__(stage.Stage)
+        self.s = object.__new__(rig.Rig)
         self.s.tracker, self.s.operator = tracker.Tracker(), aim.Operator()
+        self.s.stage = self.s                        # all that it needs of one is the tracker
         t = self.s.tracker
         t.zone = [(x - LIDAR[0], y - LIDAR[1]) for x, y in ZONE]
         t.background = tracker.Background.learn([self.turn(-99 + k / 10, False) for k in range(50)])
         # box is an unknown camera: how fast compared to a typical one, how its curve bends, which way
         # it turns, and a moment when the zoom changes its speeds.
         self.box, self.sense, self.hands = box, sense, hands
-        self.height, self.tall_person = height, tall_person
+        self.height, self.tall_person, self.hide = height, tall_person, hide
         # Otherwise the speeds were measured, but not perfectly.
         real = [camera.PracticeCamera.speed(k) for k in camera.STEPS]
         off = self.rng.normal(1, wrong / 2, (2, len(real)))
@@ -173,7 +175,7 @@ class Show:
 
     def body(self, walk, t):
         a, b = walk.at(t), walk.at(t + 0.05)
-        if a is None:
+        if a is None or walk is self.walk and any(g <= t < g + size for g, size in self.hide):
             return []
         v = (b - a) / 0.05 if b is not None else np.zeros(2)
         speed = np.hypot(*v)
@@ -187,7 +189,7 @@ class Show:
         arms = [(a + side * (0.27 + 0.5 * wave * (s > 0)) * s + ahead * swing * 0.8 * s, 0.045) for s in (1, -1)]
         if self.hands and walk is self.walk:
             if speed <= 0.3:                             # turns a little while talking
-                turn = 0.6 * math.sin(0.35 * t + walk.phase[1])
+                turn = 1.4 * math.sin(0.55 * t + walk.phase[1])
                 ahead = np.array([math.sin(turn), -math.cos(turn)])
                 side = np.array([-ahead[1], ahead[0]])
             arms = self.arms(a, side, ahead, walk, t)
@@ -272,7 +274,19 @@ class Show:
             rows.append((t, off, rate[0], rate[1], math.radians(at[1] - real[1]) * far))
         a = np.array(rows)
         self.rows = a
-        return self.score(a, lost / len(a), wrong / len(a))
+        return {**self.score(a, lost / len(a), wrong / len(a)), "past": self.past(a)}
+
+    def past(self, a):
+        """How far the shot slides past the speaker when they stop, in feet, on average."""
+        t, off = a[:, 0], a[:, 1]
+        x = np.array([(self.walk.at(v) if self.walk.at(v) is not None else (np.nan, 0))[0] for v in t[::20]])
+        v = np.convolve(np.diff(x) / 0.1, np.ones(3) / 3, "same")
+        out = []
+        for k in range(8, len(v) - 12):
+            if abs(v[k]) < 0.15 and abs(v[k - 4]) > 0.5 and np.abs(v[k:k + 8]).max() < 0.25:
+                way = np.sign(v[k - 4])
+                out.append(max(0.0, float((off[k * 20:k * 20 + 300] * way).max())))
+        return float(np.mean(out) / FT) if out else 0.0
 
     @staticmethod
     def score(a, lost, wrong):
@@ -305,7 +319,7 @@ def play(job):
 def main():
     print(f"{'':28}middle  out  typical  worst  jerk  turns  wrong  cost")
     total = []
-    for k in range(20):
+    for k in range(21):
         name, r = play((int(sys.argv[1]) if len(sys.argv) > 1 else 0, k))
         total.append(cost(r))
         print(f"{name:28}{r['middle']:5.0%} {r['out']:5.0%} {r['typical']:5.1f} ft {r['worst']:4.1f} ft "

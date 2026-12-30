@@ -2,9 +2,12 @@
 const $ = id => document.getElementById(id), key = new URLSearchParams(location.search).get("k");
 const feet = !navigator.language || /^en-(US|LR)|^my/i.test(navigator.language) || navigator.language === "en";
 const long = m => feet ? (m * 3.28084 < 3 ? `${Math.round(m * 39.37)} in` : `${(m * 3.28084).toFixed(1)} ft`) : m < 1 ? `${Math.round(m * 100)} cm` : `${m.toFixed(1)} m`;
+let cam = 0;                                             // the camera that the panel is about
 let s = null, said = "", saidUntil = 0, editing = false, areas = null;
 
+const OF = ["/camera", "/measure", "/move", "/zoom", "/mark", "/unmark", "/feel", "/network"];
 async function ask(path, args = {}) {
+  if (OF.includes(path)) args = { cam, ...args };
   let r; try { r = await fetch(path, { method: "POST", headers: { "X-Key": key }, body: JSON.stringify(args) }); } catch { return complain("Stage Follow has stopped. Open it again."); }
   if (!r.ok) { complain((await r.json().catch(() => ({}))).error || "That didn't work."); return false; }
   return true;
@@ -29,12 +32,12 @@ addEventListener("click", e => { if (e.isTrusted && e.detail && done && performa
 const STEPS = ["lidarStep", "stageStep", "cameraStep", "lineStep"];
 let chosen = null, current = "", changing = false;      // chosen: a step the user opened, or "" for none
 STEPS.forEach(id => $(id).querySelector(".head").onclick = () => { chosen = $(id).querySelector(".body").hidden ? id : ""; if (editing) $("edit").click(); show(); });
-function steps(done, locked) {
+function steps(done, locks) {
   const next = STEPS.find((_, k) => !done[k]) || "";
   if (next !== current) { current = next; if (!editing) chosen = null; }
-  const open = locked ? "" : chosen ?? next;
+  const wish = chosen ?? next, open = locks[STEPS.indexOf(wish)] ? "" : wish;
   STEPS.forEach((id, k) => {
-    const e = $(id), head = e.querySelector(".head");
+    const e = $(id), head = e.querySelector(".head"), locked = locks[k];
     e.classList.toggle("ok", done[k]); e.classList.toggle("now", id === next); e.classList.toggle("later", !done[k] && id !== next);
     head.disabled = locked; head.ariaExpanded = open === id; e.querySelector(".body").hidden = open !== id;
   });
@@ -68,20 +71,44 @@ $("unmark").onclick = () => ask("/unmark");
 $("go").onclick = toggle;
 function toggle() { ask(s?.following ? "/hold" : "/start"); }
 
+/* ---- several cameras: the panel sets up one at a time ---- */
+function pick(k) { if (k === cam || !s.cameras[k]) return; stopTurn(); cam = k; changing = false; chosen = null; feelUntil = 0; spotsShown = netsShown = ""; $("host").value = $("user").value = $("password").value = ""; if (document.activeElement !== view) document.activeElement.blur(); one(); show(); }
+function one() { cam = Math.min(cam, s.cameras.length - 1); const c = s.cameras[cam]; Object.assign(s, { camera: c, spots: c.spots, error: c.error, shot: c.shot, feel: c.feel }); s.network.camera = c.network; }
+$("add").onclick = async () => { const k = s.cameras.length; if (await ask("/addcamera")) { const t = setInterval(() => { if (s.cameras.length > k) { clearInterval(t); pick(k); } }, 40); setTimeout(() => clearInterval(t), 3000); } };
+$("removeCamera").onclick = () => { changing = false; $("host").value = ""; ask("/removecamera", { cam }); };
+$("called").onchange = e => { ask("/namecamera", { cam, name: e.target.value }); e.target.blur(); }; $("called").onkeydown = e => { if (e.key === "Enter") e.target.blur(); };
+const ready = c => c.on && c.measuring === null && c.spots.length > 2 && c.error !== null;
+let rigsShown = "";
+function cameras(able, gone, hidden) {                   // able: lidar and stage are ready
+  const many = s.cameras.length > 1; $("tabs").hidden = $("rigs").hidden = $("naming").hidden = $("removeCamera").hidden = !many; $("add").hidden = s.cameras.length >= s.most;
+  $("removeCamera").disabled = s.camera.following; if (document.activeElement !== $("called")) $("called").value = s.camera.name;
+  const text = many ? JSON.stringify(s.cameras.map(c => c.name)) : "";
+  if (text !== rigsShown) {
+    rigsShown = text; $("tabs").replaceChildren(...s.cameras.map((c, k) => { const b = document.createElement("button"); b.textContent = c.name; b.onclick = () => pick(k); return b; }));
+    $("rigs").replaceChildren(...s.cameras.map((c, k) => { const b = document.createElement("button"); b.innerHTML = '<b></b><span class="act"></span><span class="does"></span><span class="off"><i></i></span>'; b.firstChild.textContent = c.name; b.onclick = () => ask(s.cameras[k].following ? "/hold" : "/start", { cam: k }); return b; }));
+  }
+  if (many) s.cameras.forEach((c, k) => {
+    $("tabs").children[k].ariaPressed = k === cam; const b = $("rigs").children[k], state = !c.following ? (c.trouble ? "alarm" : "") : !able || c.trouble ? "alarm" : gone || hidden ? "wait" : "follow";
+    if (state) b.dataset.state = state; else delete b.dataset.state;
+    b.disabled = !c.following && !(able && ready(c)); b.querySelector(".act").textContent = c.following ? "Hold" : "Follow";
+    b.querySelector(".does").textContent = c.trouble ? "Not answering" : !c.on ? "Not connected" : c.measuring !== null ? "Sensing speeds" : c.following ? (!able || gone ? "Holding the shot" : hidden ? "Holding on" : "Following") : !ready(c) ? "Needs lining up" : "Holding";
+  });
+}
+
 for (const use of ["camera", "lidar", "phone"]) $(use + "Network").onchange = e => { e.target.blur(); ask("/network", { use, name: e.target.value }); };
 let netsShown = "";
 function networks() {
   const text = JSON.stringify([s.networks, s.network]); if (text === netsShown || /Network$/.test(document.activeElement.id)) return; netsShown = text;
   for (const use of ["camera", "lidar", "phone"]) {
     const now = s.network[use], list = s.networks.map(n => new Option(`${n.label} (${n.address})`, n.id));
-    if (now && !s.networks.some(n => n.id === now)) list.push(new Option(`${s.chosen[use]} (not connected)`, now));
+    if (now && !s.networks.some(n => n.id === now)) list.push(new Option(`${s.chosen[now]} (not connected)`, now));
     $(use + "Network").replaceChildren(new Option("Automatic", ""), ...list); $(use + "Network").value = now;
   }
 }
 
 const FEEL = ["slack", "ease", "lead"], ABOUT = { Tight: "Stays closest to the speaker. Even small steps move the shot.", Natural: "Small steps don't move the shot. Good for most talks.", Calm: "Moves gently and trails a bit more. Best with a wider shot." };
 let feelTimer, feelUntil = 0;
-for (const id of FEEL) $(id).oninput = () => { feelUntil = Date.now() + 800; labels(); clearTimeout(feelTimer); feelTimer = setTimeout(() => ask("/feel", { [id]: +$(id).value }), 120); };
+for (const id of FEEL) $(id).oninput = () => { const args = { cam, [id]: +$(id).value }; feelUntil = Date.now() + 800; labels(); clearTimeout(feelTimer); feelTimer = setTimeout(() => ask("/feel", args), 120); };
 document.querySelectorAll("[data-feel]").forEach(b => b.onclick = () => { const v = b.dataset.feel.split(",").map(Number); FEEL.forEach((id, k) => $(id).value = v[k]); feelUntil = Date.now() + 800; labels(); ask("/feel", { slack: v[0], ease: v[1], lead: v[2] }); });
 function labels() {
   const v = FEEL.map(id => +$(id).value); $("slackOut").textContent = long(v[0]); $("easeOut").textContent = v[1] < 0.33 ? "Quick" : v[1] < 0.5 ? "Natural" : v[1] < 1.1 ? "Calm" : "Very calm"; $("leadOut").textContent = `${v[2].toFixed(2)} s`;
@@ -92,8 +119,8 @@ function labels() {
 let turning = null, stopping = null;
 let queue = Promise.resolve(), waiting = 0;              // one after another, or a stop could overtake a start
 function inTurn(path, args, must) { if (waiting && !must) return; waiting++; queue = queue.then(() => ask(path, args)).finally(() => waiting--); }
-function pull(way) { stopTurn(); const send = first => inTurn("/zoom", { speed: way * 24 }, first === true); stopping = () => inTurn("/zoom", { speed: 0 }, true); send(true); turning = setInterval(send, 200); }
-function turn(way) { stopTurn(); const send = first => inTurn("/move", { pan: way[0] * $("pace").value, tilt: way[1] * $("pace").value }, first === true); stopping = () => inTurn("/move", { pan: 0, tilt: 0 }, true); send(true); turning = setInterval(send, 200); }
+function pull(way) { stopTurn(); const at = cam, send = first => inTurn("/zoom", { cam: at, speed: way * 24 }, first === true); stopping = () => inTurn("/zoom", { cam: at, speed: 0 }, true); send(true); turning = setInterval(send, 200); }
+function turn(way) { stopTurn(); const at = cam, send = first => inTurn("/move", { cam: at, pan: way[0] * $("pace").value, tilt: way[1] * $("pace").value }, first === true); stopping = () => inTurn("/move", { cam: at, pan: 0, tilt: 0 }, true); send(true); turning = setInterval(send, 200); }
 function stopTurn() { if (turning) { clearInterval(turning); turning = null; stopping(); } }
 document.querySelectorAll("[data-way]").forEach(b => { b.onpointerdown = e => { b.setPointerCapture(e.pointerId); turn(b.dataset.way.split(",").map(Number)); }; b.onpointerup = b.onpointercancel = stopTurn; });
 document.querySelectorAll("[data-zoom]").forEach(b => { b.onpointerdown = e => { b.setPointerCapture(e.pointerId); pull(+b.dataset.zoom); }; b.onpointerup = b.onpointercancel = stopTurn; });
@@ -105,6 +132,7 @@ addEventListener("keydown", e => {
   if (slider && arrows[e.key]) return;
   if (e.code === "Space") { e.preventDefault(); if (!e.repeat && (s?.following || !$("go").disabled)) toggle(); }
   else if (e.key === "Escape") ask("/hold");
+  else if (/^[1-4]$/.test(e.key) && !e.metaKey && !e.ctrlKey && !e.altKey) pick(e.key - 1);
   else if (zooms[e.code] && s?.camera.on && !e.metaKey && !e.ctrlKey) { e.preventDefault(); if (!e.repeat) pull(zooms[e.code]); }
   else if (arrows[e.key] && s?.camera.on) { e.preventDefault(); if (!e.repeat) turn(arrows[e.key]); }
 });
@@ -115,8 +143,8 @@ let spotsShown = "";
 const sum = (id, text, warn) => { $(id).textContent = text; $(id).classList.toggle("warn", !!warn); };
 function show() {
   const l = s.lidar, on = l?.status === "scanning", c = s.camera, target = s.people.find(p => p.target), out = s.sharing, lined = s.spots.length > 2 && s.error !== null;
-  steps([on, s.learned && !s.learning && !s.walk && s.shape !== "walk", c.on && c.measuring === null, lined], s.following);
-  $("locked").hidden = !s.following; if (s.following && editing) $("edit").click();
+  steps([on, s.learned && !s.learning && !s.walk && s.shape !== "walk", c.on && c.measuring === null, lined], [s.following, s.following, c.following, c.following]);
+  const many = s.cameras.length > 1; $("locked").hidden = !s.following; $("locked").textContent = many ? "Lidar and stage are locked while a camera follows. A camera can be set up while it holds." : "The setup is locked while the camera follows. Press Hold to change it."; if (s.following && editing) $("edit").click();
 
   sum("lidarSum", !l ? "" : on ? (l.remote ? `On ${l.remote}` : l.practice ? "Practice" : "Connected") : l.status === "connecting" ? "Connecting…" : "Not answering", l && !on && l.status !== "connecting");
   $("lidarDone").textContent = !l ? "" : on ? (l.remote ? `Receiving from ${l.remote}${l.via ? ` through ${l.via}` : ""}.` : l.practice ? "Showing the practice stage." : `Connected. ${l.info}`) : l.status === "connecting" ? "Connecting…" : l.message || "Not connected.";
@@ -124,7 +152,7 @@ function show() {
   $("other").hidden = $("port").value !== "other"; $("share").hidden = !l || !!l.remote; $("shareHelp").hidden = !out; $("shareInstead").hidden = !on || !!l.remote || s.learned || !!s.learning;
   $("share").ariaPressed = !!out; $("share").textContent = out ? "Stop sending" : "Send to another computer";
   if (out) $("shareHelp").textContent = `On the other computer, choose “Lidar on ${out.name}”. If it isn't listed, choose “Lidar on another computer…” and enter ${out.at.join(" or ") || "this computer's address"}. Keep this window open.`;
-  for (const id of ["stageStep", "cameraStep", "lineStep", "shotStep", "go"]) $(id).hidden = !!out;
+  for (const id of ["stageStep", "cams", "cameraStep", "lineStep", "shotStep", "go"]) $(id).hidden = !!out;
   if (out) { $("lidarStep").querySelector(".body").hidden = false; $("lidarStep").querySelector(".head").ariaExpanded = true; }
 
   sum("stageSum", s.learning ? "Learning" : s.walk ? "Walking" : s.learned && s.shape === "walk" ? "Walk the edge" : s.learned ? "Learned" : "");
@@ -157,17 +185,21 @@ function show() {
   $("unmark").hidden = s.spots.length < 2;
   if (Date.now() > feelUntil && !document.activeElement.matches("input[type=range]:active")) { FEEL.forEach((id, k) => $(id).value = s.feel[k]); labels(); }
 
-  const missing = !on ? (s.following ? "No lidar. Holding the shot." : l ? "Waiting for the lidar" : "Connect the lidar to begin") : s.learning ? (s.learning.in ? "Everyone off the stage, please" : "Learning the empty stage") : !s.learned ? "Next, learn the empty stage" : s.walk ? (s.walk.closed ? "All the way around. Use this outline?" : s.walk.path.length ? "Drawing the outline" : "Waiting for someone to walk the edge") : s.shape === "walk" ? "Next, walk the edge of the stage" : !c.on ? "Next, connect the camera" : c.measuring !== null ? "Sensing the camera's speeds" : !lined ? "Next, line up the camera" : "";
+  const base = !on ? (s.following ? "No lidar. Holding the shot." : l ? "Waiting for the lidar" : "Connect the lidar to begin") : s.learning ? (s.learning.in ? "Everyone off the stage, please" : "Learning the empty stage") : !s.learned ? "Next, learn the empty stage" : s.walk ? (s.walk.closed ? "All the way around. Use this outline?" : s.walk.path.length ? "Drawing the outline" : "Waiting for someone to walk the edge") : s.shape === "walk" ? "Next, walk the edge of the stage" : "", some = s.cameras.some(ready), it = many ? c.name : "the camera";
+  const missing = base || (some ? "" : !c.on ? `Next, connect ${it}` : c.measuring !== null ? "Sensing the camera's speeds" : `Next, line up ${it}`), active = s.cameras.filter(c => c.following).length;
   const gone = !target || s.lost;
-  $("status").textContent = out ? (!on ? "The lidar isn't answering. Trying again…" : out.to.length ? `Sending to ${out.to.join(" and ")}` : "Ready to send. Waiting for the other computer.") : missing || (s.following ? (gone ? "Lost them. Holding the shot." : target.hidden ? "They're hidden. Holding on." : "Following") : target ? "Ready. The camera is holding." : s.people.length ? "Ready. Click the person to follow." : "Ready. Nobody is on stage.");
-  $("go").disabled = !!missing && !s.following; $("go").classList.toggle("on", s.following); $("goText").textContent = s.following ? "Hold" : "Follow";
+  $("status").textContent = out ? (!on ? "The lidar isn't answering. Trying again…" : out.to.length ? `Sending to ${out.to.join(" and ")}` : "Ready to send. Waiting for the other computer.") : missing || (s.following ? (gone ? "Lost them. Holding the shot." : target.hidden ? "They're hidden. Holding on." : !many ? "Following" : active === s.cameras.length ? "All cameras follow" : `${active} of ${s.cameras.length} cameras follow`) : target ? `Ready. The ${many ? "cameras are" : "camera is"} holding.` : s.people.length ? "Ready. Click the person to follow." : "Ready. Nobody is on stage.");
+  $("go").disabled = !!missing && !s.following; $("go").classList.toggle("on", s.following); $("goText").textContent = (s.following ? "Hold" : "Follow") + (many ? " all" : "");
+  if (out) $("rigs").hidden = true; else cameras(!base, gone, target?.hidden);
   const loud = Date.now() < saidUntil; $("note").textContent = loud ? said : s.note; $("note").classList.toggle("warn", loud || s.warn);
-  const alert = l?.status === "waiting" || l?.remote && l.status !== "scanning" && l.message ? l.message : c.trouble && !out ? c.trouble : out ? "" : s.moved && s.learned ? "The lidar or something big seems to have moved. Learn the empty stage again." : ""; $("alert").hidden = !alert; $("alert").textContent = alert;
-  const state = out ? (on && out.to.length ? "follow" : on ? "" : "alarm") : !s.following ? "" : !on || c.trouble ? "alarm" : gone || target.hidden ? "wait" : "follow";
+  const bad = s.cameras.find(c => c.following && c.trouble) || s.cameras.find(c => c.trouble), alert = l?.status === "waiting" || l?.remote && l.status !== "scanning" && l.message ? l.message : bad && !out ? (many ? `${bad.name}: ${bad.trouble}` : bad.trouble) : out ? "" : s.moved && s.learned ? "The lidar or something big seems to have moved. Learn the empty stage again." : ""; $("alert").hidden = !alert; $("alert").textContent = alert;
+  const state = out ? (on && out.to.length ? "follow" : on ? "" : "alarm") : !s.following ? "" : !on || bad?.following ? "alarm" : gone || target.hidden ? "wait" : "follow";
   if (state) document.body.dataset.state = state; else delete document.body.dataset.state;
 }
 
 /* ---- updates: only ever offered, and never in the middle of a show ---- */
+$("record").onclick = () => ask("/record");
+$("license").onclick = async () => { const p = $("licenseText"); if (!p.textContent) p.textContent = await fetch(`/license?k=${key}`).then(r => r.text()).catch(() => ""); p.hidden = !p.hidden; if (!p.hidden) p.scrollIntoView({ block: "nearest" }); };
 $("look").onclick = () => ask("/look"); $("update").onclick = () => ask("/update");
 let left = false;
 function about() {
@@ -212,10 +244,16 @@ function showPlace(force) {
   }
 
 /* How far the speaker is from the middle of the shot, as the camera sees it. */
-let shown = 0, wordsAt = 0;
+let shown = 0, wordsAt = 0, sides = [];
 function meter() {
-  const p = s.people.find(p => p.target), ray = s.shot?.ray, can = !!ray && !!p && !p.hidden && !s.sharing && s.lidar?.status === "scanning"; $("meter").hidden = !can; if (!can) return;
-  const q = smooth.get(p.n) || [p.x, p.y], off = (q[0] - s.shot.camera[0]) * ray[1] - (q[1] - s.shot.camera[1]) * ray[0]; shown += (off - shown) * 0.2;
+  const p = s.people.find(p => p.target), can = !!p && !p.hidden && !s.sharing && s.lidar?.status === "scanning", q = p && (smooth.get(p.n) || [p.x, p.y]);
+  const away = shot => (q[0] - shot.camera[0]) * shot.ray[1] - (q[1] - shot.camera[1]) * shot.ray[0];
+  if (s.cameras.length > 1) s.cameras.forEach((c, k) => {
+    const track = $("rigs").children[k]?.lastChild; if (!track) return; const on = can && !!c.shot?.ray, v = on ? sides[k] = (sides[k] || 0) + (away(c.shot) - (sides[k] || 0)) * 0.36 : 0;
+    track.style.visibility = on ? "" : "hidden"; if (on) track.firstChild.style.transform = `translateX(${Math.max(-1, Math.min(1, v / 1.2)) * (track.clientWidth / 2 - 3)}px)`;
+  });
+  $("meter").hidden = !can || !s.shot?.ray || s.cameras.length > 1; if ($("meter").hidden) return;
+  shown += (away(s.shot) - shown) * 0.36;
   const side = $("track").clientWidth / 2 - 7; $("dot").style.transform = `translateX(${Math.max(-1, Math.min(1, shown / 1.2)) * side}px)`;
   if (performance.now() - wordsAt > 250) { wordsAt = performance.now(); $("off").textContent = Math.abs(shown) < 0.1 ? "Centered" : Math.abs(shown) > 3 ? "Far outside the shot" : `${long(Math.abs(shown))} ${shown < 0 ? "left" : "right"} of center`; }
 }
@@ -231,15 +269,16 @@ function fit() {
   if (drag) return r;                                    // hold still while something is dragged
   const all = [...(areas || s).zone, [0, -0.6], ...(areas || s).ignore.flat(), ...(s.walk?.path || [])], xs = all.map(p => p[0]), ys = all.map(p => p[1]);
   const x0 = Math.min(...xs) - 0.8, x1 = Math.max(...xs) + 0.8, y0 = Math.min(...ys) - 0.5, y1 = Math.max(...ys) + 0.8;
-  const k = Math.min(r.width / (x1 - x0), r.height / (y1 - y0)); scale = scale + (k - scale) * 0.3; if (Math.abs(k - scale) < 0.2) scale = k;
+  const k = Math.min(r.width / (x1 - x0), r.height / (y1 - y0)); scale = scale + (k - scale) * 0.5; if (Math.abs(k - scale) < 0.2) scale = k;
   ox = r.width / 2 - (x0 + x1) / 2 * scale; oy = r.height / 2 + (y0 + y1) / 2 * scale; return r;
 }
 function path(c) { g.beginPath(); c.forEach((p, i) => i ? g.lineTo(...px(...p)) : g.moveTo(...px(...p))); g.closePath(); }
 const STATE = { follow: "70,212,138", wait: "242,181,68", alarm: "255,125,107" }, FONT = '12px -apple-system, "Helvetica Neue", sans-serif';
 let over = null;                                         // the person under the pointer
 function write(text, u, v, color, align = "center") { g.fillStyle = color; g.font = FONT; g.textAlign = align; g.fillText(text, u, v); }
+let drawnAt = 0;
 function draw() {
-  requestAnimationFrame(draw); if (!s) return;
+  requestAnimationFrame(draw); const time = performance.now(); if (!s || time - drawnAt < 30) return; drawnAt = time;      // 30 times a second is plenty
   const r = fit(), a = areas || s, tone = s.following && STATE[document.body.dataset.state] || "236,239,241"; g.clearRect(0, 0, r.width, r.height);
   if (!s.sharing) {
     // The floor, with a line every 5 feet or every meter.
@@ -250,10 +289,12 @@ function draw() {
     path(a.zone); g.strokeStyle = editing ? "#eceff1" : "#3a424a"; g.lineWidth = 1.5; g.stroke();
     const [m, n] = px(x0, y1); write(feet ? "Lines are 5 ft apart" : "Lines are 1 m apart", m, n - 10, "#7f8890", "left");
   }
-  // Where the camera looks, as a beam from the house.
-  if (s.shot?.ray && !s.sharing) {
-    const [cx, cy] = s.shot.camera, [dx, dy] = s.shot.ray, far = 60, w = 0.045; g.beginPath(); g.moveTo(...px(cx, cy)); g.lineTo(...px(cx + (dx - dy * w) * far, cy + (dy + dx * w) * far)); g.lineTo(...px(cx + (dx + dy * w) * far, cy + (dy - dx * w) * far)); g.closePath();
-    const f = g.createLinearGradient(0, r.height, 0, 0); f.addColorStop(0, `rgba(${tone},.03)`); f.addColorStop(.45, `rgba(${tone},${s.following ? .2 : .1})`); f.addColorStop(1, `rgba(${tone},.02)`); g.fillStyle = f; g.fill();
+  // Where the cameras look, as beams from the house.
+  const names = []; if (!s.sharing) for (const c of s.cameras) if (c.shot?.ray) {
+    const tone = c.following && STATE[document.body.dataset.state] || "236,239,241", strong = (c.following ? .2 : .1) * (s.cameras.length > 1 && c !== s.camera ? .6 : 1);
+    const [cx, cy] = c.shot.camera, [dx, dy] = c.shot.ray, far = 60, w = 0.045; g.beginPath(); g.moveTo(...px(cx, cy)); g.lineTo(...px(cx + (dx - dy * w) * far, cy + (dy + dx * w) * far)); g.lineTo(...px(cx + (dx + dy * w) * far, cy + (dy - dx * w) * far)); g.closePath();
+    const f = g.createLinearGradient(0, r.height, 0, 0); f.addColorStop(0, `rgba(${tone},.03)`); f.addColorStop(.45, `rgba(${tone},${strong})`); f.addColorStop(1, `rgba(${tone},.02)`); g.fillStyle = f; g.fill();
+    if (s.cameras.length > 1 && Math.abs(dy) > .05) { const y = (oy - (r.height - 36)) / scale, t = (y - cy) / dy; if (t > 0) names.push([c, px(cx + dx * t, y)[0]]); }
   }
   // What the lidar sees.
   g.fillStyle = "#5d6872"; for (const [x, y] of s.dots) { const [u, v] = px(x, y); g.fillRect(u - 1, v - 1, 2, 2); }
@@ -262,7 +303,7 @@ function draw() {
   if (s.shot?.spot) { const [u, v] = px(...s.shot.spot); g.strokeStyle = `rgba(${tone},.6)`; g.lineWidth = 1.5; g.setLineDash([3, 5]); g.beginPath(); g.arc(u, v, Math.max(s.feel[0], 0.08) * scale + 12, 0, 7); g.stroke(); g.setLineDash([]); }
   const now = new Map();
   for (const p of s.people) {
-    const o = smooth.get(p.n) || [p.x, p.y], q = [o[0] + (p.x - o[0]) * 0.35, o[1] + (p.y - o[1]) * 0.35]; now.set(p.n, q);
+    const o = smooth.get(p.n) || [p.x, p.y], q = [o[0] + (p.x - o[0]) * 0.58, o[1] + (p.y - o[1]) * 0.58]; now.set(p.n, q);
     const [u, v] = px(...q), size = Math.max(11, 0.22 * scale), color = p.target ? tone : "120,134,146", speed = Math.hypot(p.vx, p.vy); g.globalAlpha = p.hidden ? 0.45 : 1;
     if (speed > 0.3) { g.strokeStyle = `rgba(${color},.7)`; g.lineWidth = 4; g.lineCap = "round"; g.beginPath(); g.moveTo(u, v); g.lineTo(u + p.vx * scale * 0.6, v - p.vy * scale * 0.6); g.stroke(); }
     g.fillStyle = `rgb(${color})`; g.beginPath(); g.arc(u, v, size, 0, 7); g.fill();
@@ -270,6 +311,7 @@ function draw() {
     if (!p.target && s.people.length > 1) write(over === p.n ? "Click to follow" : "Not followed", u, v + size + 20, "#9aa3ab");
     g.globalAlpha = 1;
   }
+  names.sort((a, b) => a[1] - b[1]).forEach(([c, u], k) => { if (k) u = Math.max(u, names[k - 1][1] + 84); names[k][1] = u; if (u > 40 && u < r.width - 40) write(c.name, u, r.height - 36, c === s.camera ? "#eceff1" : "#7f8890"); });
   smooth = now; meter();
   g.fillStyle = "#fff"; for (const [x, y] of s.found) { const [u, v] = px(x, y); g.fillRect(u - 1, v - 1, 2, 2); }
   const [u, v] = px(0, 0); g.fillStyle = s.lidar?.status === "scanning" ? "#eceff1" : "#59636d"; g.beginPath(); g.arc(u, v, 8, 0, 7); g.fill(); g.fillStyle = "#0d0f11"; g.beginPath(); g.moveTo(u, v - 5); g.lineTo(u + 3.5, v + 3); g.lineTo(u - 3.5, v + 3); g.fill();
@@ -305,5 +347,5 @@ view.ondblclick = e => {
 
 navigator.locks?.request("stage-follow", () => new Promise(() => {}));      // a page with a lock isn't put to sleep
 const events = new EventSource(`/events?k=${key}`);
-events.onmessage = e => { const first = !s; s = JSON.parse(e.data); show(); about(); showPlace(); if (first) { draw(); ports(); } };
+events.onmessage = e => { const first = !s; s = JSON.parse(e.data); one(); show(); about(); showPlace(); if (first) { draw(); ports(); } };
 events.onerror = () => { if (left) { $("status").textContent = "The new version opens in its own window. You can close this one."; return; } $("status").textContent = "Stage Follow has stopped. Open it again."; document.body.dataset.state = "alarm"; };

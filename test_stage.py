@@ -11,7 +11,7 @@ import time
 import unittest
 import urllib.error
 import urllib.request
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
@@ -32,7 +32,7 @@ import updates
 
 class FakeUE150(BaseHTTPRequestHandler):
     """Answers the way Panasonic's interface specification says."""
-    asked, standby, slow = [], False, 0
+    asked, standby, slow, short = [], False, 0, False
     sim = None
 
     def log_message(self, *_):
@@ -42,12 +42,15 @@ class FakeUE150(BaseHTTPRequestHandler):
         time.sleep(self.slow)
         parts = urlsplit(self.path)
         c = parse_qs(parts.query)["cmd"][0]
-        FakeUE150.asked.append((time.monotonic(), c))
+        self.asked.append((time.monotonic(), c))
         if parts.path != "/cgi-bin/aw_ptz":
             text = "eR1"
         elif self.standby:
             text = "eR2:" + c[1:4]
-        elif c == "#PTV":
+        elif c == "#APC":
+            p, t = self.sim.read()
+            text = f"aPC{round(p * camera.UNITS) + 0x8000:04X}{0x8000 - round(t * camera.UNITS):04X}"
+        elif c == "#PTV" and not self.short:
             p, t = self.sim.read()
             text = f"pTV{round(p * camera.UNITS) + 0x8000:04X}{0x8000 - round(t * camera.UNITS):04X}800555FFF"
         elif m := re.fullmatch(r"#PTS(\d\d)(\d\d)", c):
@@ -63,6 +66,148 @@ class FakeUE150(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+
+def fake(sim=None, **traits):
+    """A camera of its own: (server, handler)."""
+    kind = type("Fake", (FakeUE150,), {"asked": [], "sim": sim or camera.PracticeCamera(), **traits})
+    server = ThreadingHTTPServer(("127.0.0.1", 0), kind)
+    server.daemon_threads = True
+    server.handle_error = lambda *_: None            # we hang up on slow ones
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, kind
+
+
+class RigTest(unittest.TestCase):
+    """Several cameras."""
+    def setUp(self):
+        self.show = stage.Stage(remember=False)
+        self.addCleanup(self.show.close)
+
+    def camera(self, **traits):
+        server, kind = fake(**traits)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return server, kind, f"127.0.0.1:{server.server_port}"
+
+    def until(self, test, seconds=8):
+        end = time.monotonic() + seconds
+        while not test() and time.monotonic() < end:
+            time.sleep(0.02)
+        self.assertTrue(test())
+
+    def ready(self, count):
+        """This many cameras, lined up, and someone standing on the stage."""
+        kinds = []
+        self.show.lidar = mock.Mock(status="scanning")
+        self.show.tracker.background = tracker.Background([9.0] * 500)
+        self.speaker = mock.Mock(
+            spot=np.array([2.0, 3.0]), pace=np.zeros(2), armed=0.0, last=time.monotonic() + 99, when=time.monotonic())
+        patch = mock.patch.object(tracker.Tracker, "followed", self.speaker)
+        patch.start()
+        self.addCleanup(patch.stop)
+        for k in range(count):
+            if k:
+                self.show.add_camera()
+            place = camera.PLACES[k]
+            server, kind, host = self.camera(sim=camera.PracticeCamera(k))
+            kinds.append(kind)
+            self.show.connect_camera(host, cam=k)
+            r = self.show.rigs[k]
+            for spot in ((-3, 1), (3, 1), (3, 4.5), (-3, 4.5)):
+                kind.sim.frame(spot)
+                r.spots.append((*spot, *kind.sim.read()))
+            r._solve()
+            self.assertLess(r.aim.error, 0.5, place)
+        return kinds
+
+    def test_each_finds_the_speaker_from_where_it_stands(self):
+        kinds = self.ready(4)
+        self.show.start()
+        self.assertTrue(all(r.following for r in self.show.rigs))
+        for kind, r in zip(kinds, self.show.rigs):
+            want = r.aim.angles(np.array([2.0, 3.0]))
+            self.until(lambda: abs(kind.sim.read()[0] - want[0]) < 0.6)
+        self.assertGreater(np.ptp([k.sim.read()[0] for k in kinds]), 20)     # really four different places
+
+    def test_one_that_fails_or_holds_leaves_the_others_alone(self):
+        kinds = self.ready(3)
+        self.show.start()
+        time.sleep(0.5)
+        kinds[0].slow = 5                            # hangs
+        self.show.hold(1)
+        self.assertEqual([r.following for r in self.show.rigs], [True, False, True])
+        start = len(kinds[2].asked)
+        self.speaker.spot = np.array([-2.5, 2.0])
+        want = self.show.rigs[2].aim.angles(np.array([-2.5, 2.0]))
+        self.until(lambda: abs(kinds[2].sim.read()[0] - want[0]) < 0.6, 5)
+        self.assertGreater(len(kinds[2].asked) - start, 10)
+        self.show.hold()
+        self.assertFalse(self.show.following)
+        kinds[0].slow = 0
+
+    def test_follow_all_skips_what_is_not_ready(self):
+        with self.assertRaisesRegex(stage.UserError, "lidar"):
+            self.show.start()
+        self.ready(1)
+        self.show.add_camera()
+        self.show.start()
+        self.assertEqual([r.following for r in self.show.rigs], [True, False])
+        with self.assertRaises(stage.UserError):
+            self.show.start(1)
+        with self.assertRaises(stage.UserError):
+            self.show.remove_camera(0)               # not while it follows
+        with self.assertRaises(stage.UserError):
+            self.show.move(1, 1, cam=7)
+
+    def test_each_has_its_own_address_and_shot(self):
+        _, _, host = self.camera()
+        self.show.connect_camera(host)
+        self.show.add_camera()
+        with self.assertRaisesRegex(stage.UserError, "already"):
+            self.show.connect_camera(host, cam=1)
+        self.show.feel(slack=1.0, cam=1)
+        self.assertNotEqual(self.show.rigs[0].operator.slack, 1.0)
+        for _ in range(2):
+            self.show.add_camera()
+        with self.assertRaises(stage.UserError):
+            self.show.add_camera()
+        self.assertEqual(len({r.name for r in self.show.rigs}), 4)
+
+    def test_works_with_models_that_know_fewer_commands(self):
+        _, kind, host = self.camera(short=True)
+        box = camera.Camera(host)
+        kind.sim.frame((3.0, 2.0))
+        for _ in range(3):
+            np.testing.assert_allclose(box.read(), kind.sim.read(), atol=0.02)
+        self.assertEqual([c for _, c in kind.asked], ["#PTV", "#APC", "#APC", "#APC"])
+
+    def test_remembers_them_all_and_the_one_from_before(self):
+        _, _, host = self.camera()
+        with tempfile.TemporaryDirectory() as box, mock.patch.object(stage, "folder", lambda: box):
+            old = {"zone": stage.START, "ignore": [], "host": host, "login": ["me", "pw"], "spots": [[1, 2, 3, 4]],
+                   "speeds": camera.Speeds().save(), "aim": None, "feel": [0.2, 0.4, 0.0],
+                   "networks": {"camera": "en7", "lidar": "", "phone": ""}, "source": "", "sharing": False}
+            with open(os.path.join(box, "stage.json"), "w", encoding="utf-8") as f:
+                json.dump(old, f)
+            s = stage.Stage()
+            r = s.rigs[0]
+            self.assertEqual((r.name, r.host, r.login, r.network, r.spots, r.operator.slack),
+                             ("Camera 1", host, ["me", "pw"], "en7", [(1, 2, 3, 4)], 0.2))
+            r.network = ""
+            s.add_camera()
+            s.name_camera(1, "  UE50   left ")
+            s.feel(slack=0.5, cam=1)
+            s.rigs[1].host = "127.0.0.1:9"
+            s.save()
+            s.close()
+            s = stage.Stage()
+            self.addCleanup(s.close)
+            self.assertEqual([(r.name, r.operator.slack) for r in s.rigs], [("Camera 1", 0.2), ("UE50 left", 0.5)])
+            self.until(lambda: s.rigs[0].camera)     # it connects by itself
+            self.assertIsNone(s.rigs[1].camera)
+            s.remove_camera(0)
+            self.assertEqual([r.name for r in s.rigs], ["UE50 left"])
 
 
 class CameraTest(unittest.TestCase):
@@ -336,7 +481,7 @@ class SetupTest(unittest.TestCase):
             side = [[0.15, -3.0], [9.3, -3.0], [9.3, 3.0], [0.15, 3.0]]
             s.areas(side, [])
             s.tracker.background = tracker.Background([5.0] * 500)
-            s.spots = [(1.0, 1.0, 2.0, 3.0)]
+            s.rigs[0].spots = [(1.0, 1.0, 2.0, 3.0)]
             s.save()
             s.connect(stage.PRACTICE)
             self.assertEqual(s.tracker.zone, stage.START)
@@ -344,7 +489,7 @@ class SetupTest(unittest.TestCase):
             s.connect_camera(stage.PRACTICE)
             s.tracker.background = tracker.Background([9.0] * 500)
             s.connect("net:127.0.0.1")
-            self.assertEqual((s.tracker.zone, s.spots, s.camera), (side, [(1.0, 1.0, 2.0, 3.0)], None))
+            self.assertEqual((s.tracker.zone, s.rigs[0].spots, s.rigs[0].camera), (side, [(1.0, 1.0, 2.0, 3.0)], None))
             self.assertEqual(s.tracker.background.far[0], 5.0)
 
 
@@ -403,7 +548,7 @@ class PhoneTest(unittest.TestCase):
             self.assertEqual(ask("/"), 200)
             self.assertEqual(ask("/", key="guess"), 403)
             self.assertEqual(ask("/move", b'{"pan": 5, "tilt": 0}'), 200)
-            self.assertEqual(show.nudge, (5, 0))
+            self.assertEqual(show.rigs[0].nudge, (5, 0))
             self.assertEqual(ask("/mark", b"{}"), 400)           # no camera yet, and it says so
             for path in ("/camera", "/disconnect", "/network", "/update", "/areas"):
                 self.assertEqual(ask(path, b"{}"), 404)

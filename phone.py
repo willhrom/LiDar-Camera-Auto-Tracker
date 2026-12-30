@@ -91,10 +91,11 @@ class Phone(ThreadingHTTPServer):
         s = self.show.state()
         return json.dumps({
             "lidar": bool(s["lidar"] and s["lidar"]["status"] == "scanning"), "learned": s["learned"],
-            "camera": s["camera"]["on"] and s["camera"]["measuring"] is None, "trouble": s["camera"]["trouble"],
-            "zoom": s["camera"]["zoom"],
-            "people": s["people"], "zone": s["zone"], "spots": s["spots"], "lined": s["error"] is not None,
-            "following": s["following"], "note": s["note"], "warn": s["warn"]})
+            "people": s["people"], "zone": s["zone"], "cameras": [
+                {"name": c["name"], "camera": c["on"] and c["measuring"] is None, "trouble": c["trouble"],
+                 "zoom": c["zoom"], "spots": c["spots"], "lined": c["error"] is not None, "following": c["following"]}
+                for c in s["cameras"]],
+            "note": s["note"], "warn": s["warn"]})
 
     def close(self):
         self.done.set()
