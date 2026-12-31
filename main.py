@@ -27,7 +27,7 @@ import share
 import stage
 import updates
 
-VERSION = "2.1"
+VERSION = "2.3"
 UI = os.path.join(getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__))), "ui")
 KINDS = {"html": "text/html", "js": "text/javascript", "css": "text/css"}
 

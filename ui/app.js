@@ -107,13 +107,13 @@ function networks() {
   }
 }
 
-const FEEL = ["slack", "ease", "lead"], ABOUT = { Tight: "Stays closest to the speaker. Even small steps move the shot.", Natural: "Small steps don't move the shot. Good for most talks.", Calm: "Moves gently and trails a bit more. Best with a wider shot." };
-let feelTimer, feelUntil = 0;
+const FEEL = ["slack", "ease", "lead"], ABOUT = { Lock: "The most accurate. Follows every step, even if that looks restless.", Tight: "Stays close to the speaker. Even small steps move the shot.", Glide: "Closer than Natural, and just as gentle.", Natural: "Small steps don't move the shot. Good for most talks.", Calm: "Moves gently and trails a bit more. Best with a wider shot." };
+let feelTimer, feelUntil = 0, styleOn = "";
 for (const id of FEEL) $(id).oninput = () => { const args = { cam, [id]: +$(id).value }; feelUntil = Date.now() + 800; labels(); clearTimeout(feelTimer); feelTimer = setTimeout(() => ask("/feel", args), 120); };
-document.querySelectorAll("[data-feel]").forEach(b => b.onclick = () => { const v = b.dataset.feel.split(",").map(Number); FEEL.forEach((id, k) => $(id).value = v[k]); feelUntil = Date.now() + 800; labels(); ask("/feel", { slack: v[0], ease: v[1], lead: v[2] }); });
+document.querySelectorAll("[data-feel]").forEach(b => b.onclick = () => { const v = b.dataset.feel.split(",").map(Number); FEEL.forEach((id, k) => $(id).value = v[k]); styleOn = b.dataset.style || ""; feelUntil = Date.now() + 800; labels(); ask("/feel", { slack: v[0], ease: v[1], lead: v[2], style: b.dataset.style || "" }); });
 function labels() {
   const v = FEEL.map(id => +$(id).value); $("slackOut").textContent = long(v[0]); $("easeOut").textContent = v[1] < 0.25 ? "Quick" : v[1] < 0.4 ? "Natural" : v[1] < 1.1 ? "Calm" : "Very calm"; $("leadOut").textContent = `${v[2].toFixed(2)} s`;
-  let about = "Your own settings."; document.querySelectorAll("[data-feel]").forEach(b => { b.ariaPressed = b.dataset.feel.split(",").every((x, k) => Math.abs(x - v[k]) < 0.006); if (b.ariaPressed === "true") about = ABOUT[b.textContent]; }); $("feelHelp").textContent = about;
+  let about = "Your own settings."; document.querySelectorAll("[data-feel]").forEach(b => { b.ariaPressed = b.dataset.feel.split(",").every((x, k) => Math.abs(x - v[k]) < 0.006) && (b.dataset.style || "") === styleOn; if (b.ariaPressed === "true") about = ABOUT[b.textContent]; }); $("feelHelp").textContent = about;
 }
 
 /* Turning by hand: say so again and again while a button is down, or the camera stops. */
@@ -185,12 +185,12 @@ function show() {
   const text = JSON.stringify(s.spots);
   if (text !== spotsShown) { spotsShown = text; $("spots").replaceChildren(...s.spots.map((p, k) => { const li = document.createElement("li"), b = document.createElement("button"); li.textContent = `Spot ${k + 1}`; b.textContent = "Remove"; b.ariaLabel = `Remove spot ${k + 1}`; b.onclick = () => ask("/unmark", { number: k }); li.append(b); return li; })); }
   $("unmark").hidden = s.spots.length < 2;
-  if (Date.now() > feelUntil && !document.activeElement.matches("input[type=range]:active")) { FEEL.forEach((id, k) => $(id).value = s.feel[k]); labels(); }
+  if (Date.now() > feelUntil && !document.activeElement.matches("input[type=range]:active")) { FEEL.forEach((id, k) => $(id).value = s.feel[k]); styleOn = s.camera.style; labels(); }
 
   const base = !on ? (s.following ? "No lidar. Holding the shot." : l ? "Waiting for the lidar" : "Connect the lidar to begin") : s.learning ? (s.learning.in ? "Everyone off the stage, please" : "Learning the empty stage") : !s.learned ? "Next, learn the empty stage" : s.walk ? (s.walk.closed ? "All the way around. Use this outline?" : s.walk.path.length ? "Drawing the outline" : "Waiting for someone to walk the edge") : s.shape === "walk" ? "Next, walk the edge of the stage" : "", some = s.cameras.some(ready), it = many ? c.name : "the camera";
   const missing = base || (some ? "" : !c.on ? `Next, connect ${it}` : c.measuring !== null ? "Sensing the camera's speeds" : `Next, line up ${it}`), active = s.cameras.filter(c => c.following).length;
   const gone = !target || s.lost;
-  $("status").textContent = out ? (!on ? "The lidar isn't answering. Trying again…" : out.to.length ? `Sending to ${out.to.join(" and ")}` : "Ready to send. Waiting for the other computer.") : missing || (s.following ? (gone ? "Lost them. Holding the shot." : target.hidden ? "They're hidden. Holding on." : !many ? "Following" : active === s.cameras.length ? "All cameras follow" : `${active} of ${s.cameras.length} cameras follow`) : target ? `Ready. The ${many ? "cameras are" : "camera is"} holding.` : s.people.length ? "Ready. Click the person to follow." : "Ready. Nobody is on stage.");
+  $("status").textContent = out ? (!on ? "The lidar isn't answering. Trying again…" : out.to.length ? `Sending to ${out.to.join(" and ")}` : "Ready to send. Waiting for the other computer.") : missing || (s.following ? (gone ? "Lost them. Holding the shot." : target.hidden ? (s.veiled ? "Something is in the way. Holding on." : "They're hidden. Holding on.") : !many ? "Following" : active === s.cameras.length ? "All cameras follow" : `${active} of ${s.cameras.length} cameras follow`) : target ? `Ready. The ${many ? "cameras are" : "camera is"} holding.` : s.people.length ? "Ready. Click the person to follow." : "Ready. Nobody is on stage.");
   $("go").disabled = !!missing && !s.following; $("go").classList.toggle("on", s.following); $("goText").textContent = (s.following ? "Hold" : "Follow") + (many ? " all" : "");
   if (out) $("rigs").hidden = true; else cameras(!base, gone, target?.hidden);
   const loud = Date.now() < saidUntil; $("note").textContent = loud ? said : s.note; $("note").classList.toggle("warn", loud || s.warn);

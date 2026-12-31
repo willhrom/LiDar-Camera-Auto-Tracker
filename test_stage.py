@@ -102,9 +102,9 @@ class RigTest(unittest.TestCase):
         """This many cameras, lined up, and someone standing on the stage."""
         kinds = []
         self.show.lidar = mock.Mock(status="scanning")
-        self.show.tracker.background = tracker.Background([9.0] * 500)
+        self.show.tracker.background = tracker.Background([9.0] * 720)
         self.speaker = mock.Mock(
-            spot=np.array([2.0, 3.0]), pace=np.zeros(2), armed=0.0, last=time.monotonic() + 99, when=time.monotonic())
+            spot=np.array([2.0, 3.0]), pace=np.zeros(2), armed=0.0, slowing=0.0, last=time.monotonic() + 99, when=time.monotonic())
         patch = mock.patch.object(tracker.Tracker, "followed", self.speaker)
         patch.start()
         self.addCleanup(patch.stop)
@@ -541,7 +541,7 @@ class SetupTest(unittest.TestCase):
             self.assertEqual(s.tracker.zone, stage.START)
             self.assertIsNone(s.tracker.background)
             s.connect_camera(stage.PRACTICE)
-            s.tracker.background = tracker.Background([9.0] * 500)
+            s.tracker.background = tracker.Background([9.0] * 720)
             s.connect("net:127.0.0.1")
             self.assertEqual((s.tracker.zone, s.rigs[0].spots, s.rigs[0].camera), (side, [(1.0, 1.0, 2.0, 3.0)], None))
             self.assertEqual(s.tracker.background.far[0], 5.0)
@@ -782,6 +782,132 @@ class FramingTest(unittest.TestCase):
             xs.append(float(o.step((0.0 if k < 30 else 0.2, 2), (0, 0), 0.05, 0.1)[0][0]))
         self.assertLess(abs(xs[-1] - 0.2), 0.04)
         self.assertLess(np.diff(xs).max() / 0.1, 0.2)                 # and nobody sees it move
+
+
+class BrakesTest(unittest.TestCase):
+    @staticmethod
+    def walk(b, long, seed=0):
+        """Walks at 1.3 m/s, then stops within so many seconds. Returns (time since they began to, odds)."""
+        r, out = np.random.default_rng(seed), []
+        for k in range(26):
+            t = k / 10
+            u = min(max(0.0, t - 1.5), long)
+            at = 1.3 * (min(t, 1.5) + u - u * u / (2 * long))
+            now = 1.3 * (1 - u / long) if t > 1.5 else 1.3
+            b.see(100 * seed + t, (at + r.normal(0, 0.01), 2 + r.normal(0, 0.01)), (now, 0))
+            out.append((t - 1.5, b.odds, b.speed))
+        return out
+
+    def test_notices_a_stop_early_and_not_for_nothing(self):
+        early = []
+        for seed in range(12):
+            out = self.walk(tracker.Brakes(), 0.6, seed)
+            self.assertLess(np.mean([odds for t, odds, _ in out if t <= 0]), 0.45)
+            early.append(next(t for t, odds, _ in out if t > 0 and odds > 0.65))
+        self.assertLess(np.mean(early), 0.36)        # long before they stand
+
+    def test_learns_how_somebody_stops(self):
+        for long, way in ((0.3, 0), (0.95, 3)):
+            b = tracker.Brakes()
+            for seed in range(12):
+                self.walk(b, long, seed)
+            self.assertGreaterEqual(b.stops, 10)
+            self.assertAlmostEqual(b.habits.sum(), 1, places=5)
+            self.assertGreater(b.habits[[0, 1]].sum() if way == 0 else b.habits[[2, 3]].sum(), 0.6)
+
+
+class LossTest(unittest.TestCase):
+    """What happens when the lidar loses sight of the speaker."""
+    ZONE = [(-4, 1), (4, 1), (4, 7), (-4, 7)]
+
+    def setUp(self):
+        self.t, self.now = tracker.Tracker(), 0.0
+        self.t.zone, self.t.background = self.ZONE, tracker.Background([9.0] * 720)
+
+    def turn(self, *people):
+        """The lidar goes round once. Whoever stands in front hides who is behind."""
+        a = np.arange(0, 360, 0.72)
+        way = np.column_stack((np.sin(np.radians(a)), np.cos(np.radians(a))))
+        far = np.full(len(a), 9.0)
+        for p in people:
+            along = way @ np.array(p, float)
+            off = np.dot(p, p) - along ** 2
+            hit = (along > 0) & (off < 0.2 ** 2)
+            far[hit] = np.minimum(far[hit], along[hit] - np.sqrt(0.2 ** 2 - off[hit]))
+        self.now += 0.1
+        self.t.add(list(zip(a, far * 1000)), self.now)
+
+    def off(self, who):
+        p = self.t.followed
+        return 99 if p is None else float(np.hypot(*(p.spot - who)))
+
+    def test_whoever_walks_in_between_is_not_taken_for_them(self):
+        him = (0.0, 5.0)
+        for _ in range(20):
+            self.turn(him)
+        for k in range(80):                          # comes in at the edge and stands in the way for long
+            self.turn(him, (max(0.0, 3.8 - 0.12 * k), 2.5))
+            self.assertLess(self.off(him), 0.7)
+        for k in range(30):
+            self.turn(him, (-0.12 * k, 2.5))
+        self.assertLess(self.off(him), 0.3)
+
+    def test_found_again_at_once_when_they_come_back_elsewhere(self):
+        for _ in range(20):
+            self.turn((0, 5))
+        for _ in range(20):
+            self.turn()
+        for _ in range(6):
+            self.turn((2.5, 4))
+        self.assertLess(self.off((2.5, 4)), 0.3)
+
+    def test_who_was_there_beside_them_is_somebody_else(self):
+        for _ in range(20):
+            self.turn((0, 5), (2.5, 4))
+        self.t.follow(min(self.t.people, key=lambda p: abs(p.spot[0])).number)
+        for _ in range(10):
+            self.turn((0, 5), (2.5, 4))
+        for _ in range(50):
+            self.turn((2.5, 4))
+            self.assertGreater(self.off((2.5, 4)), 1)
+        for _ in range(6):
+            self.turn((-1, 5), (2.5, 4))
+        self.assertLess(self.off((-1, 5)), 0.3)
+
+    def test_a_step_over_the_edge_is_fine_but_not_a_walk_away(self):
+        for _ in range(20):
+            self.turn((3.7, 4))
+        for k in range(12):
+            self.turn((3.7 + 0.08 * k, 4))
+        for _ in range(40):
+            self.turn((4.6, 4))
+        self.assertLess(self.off((4.6, 4)), 0.4)
+        for k in range(60):
+            self.turn((4.6 + 0.08 * k, 4))
+        self.assertIsNone(self.t.followed)
+
+
+class GlideTest(unittest.TestCase):
+    def test_is_one_cameras_own_and_is_remembered(self):
+        with tempfile.TemporaryDirectory() as box, mock.patch.object(stage, "folder", lambda: box):
+            s = stage.Stage()
+            s.rigs[0].host = "127.0.0.1:9"
+            s.add_camera()
+            s.rigs[1].host = "127.0.0.1:10"
+            s.feel(0.15, 0.3, 0.03, "glide", cam=1)
+            self.assertEqual([r.state()["style"] for r in s.rigs], ["", "glide"])
+            s.feel(slack=0.2, cam=1)                 # fine-tuning doesn't end it
+            s.save()
+            s.close()
+            s = stage.Stage()
+            self.addCleanup(s.close)
+            one, two = (r.operator for r in s.rigs)
+            self.assertEqual((one.style, two.style, two.slack), ("", "glide", 0.2))
+            self.assertEqual(two.SOFT, aim.Operator.STYLES["glide"]["SOFT"])
+            two.style = "lock"
+            self.assertEqual((two.SOFT, two.EVEN), (aim.Operator.STYLES["lock"]["SOFT"], aim.Operator.EVEN))
+            two.style = ""
+            self.assertEqual(two.SOFT, aim.Operator.SOFT)
 
 
 class OperatorTest(unittest.TestCase):

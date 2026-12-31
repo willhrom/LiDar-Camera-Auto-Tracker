@@ -49,7 +49,7 @@ class Rig:
         o = self.operator
         return {"name": self.name, "host": self.host, "login": self.login, "network": self.network,
                 "speeds": self.speeds.save(), "spots": self.spots, "aim": self.aim and self.aim.save(),
-                "feel": [o.slack, o.ease, o.lead], "trim": self.trim}
+                "feel": [o.slack, o.ease, o.lead], "style": o.style, "trim": self.trim}
 
     def load(self, s):
         o = self.operator
@@ -61,6 +61,8 @@ class Rig:
             s["feel"] = [0.15, 0.22, 0.03]
         if s["feel"] not in ([0.35, 0.6, 0.18], [0.35, 0.35, 0.04], [0.25, 0.28, -0.03]):     # what it was once set to. Nobody chose that
             o.slack, o.ease, o.lead = s["feel"]
+        style = s.get("style", "glide" if s.get("glide") else "")        # 2.2 only knew that one
+        o.style = style if style in o.STYLES else ""
         if s.get("aim"):
             self.aim = aim.Aim(*s["aim"]).fit(self.spots)
         self.trim = [float(v) for v in s.get("trim", (0, 0))][:2]
@@ -369,19 +371,21 @@ class Rig:
         if p:
             hidden = now - p.last > 0.5
             spot, speed = o.step(p.spot, p.pace * (0 if hidden else 1), 0 if hidden else now - p.when, t, p.armed,
-                                 self._late(steer))
+                                 self._late(steer), 0.0 if hidden else p.slowing)
         elif o.spot is not None:                     # nobody: come to rest and hold the shot
             if o.moving:
                 o.settle()
             spot, speed = o.step(o.anchor, np.zeros(2), 0, t)
         else:
             return (0, 0)
-        return tuple(steer.steps([a + b for a, b in zip(self.aim.angles(spot), self.trim)], self.aim.rates(spot, speed), at, t))
+        return tuple(steer.steps([a + b for a, b in zip(self.aim.angles(spot), self.trim)], self.aim.rates(spot, speed), at, t, o.RUSH, o.GAIN))
 
     # ---- for the window ----
 
-    def feel(self, slack=None, ease=None, lead=None):
+    def feel(self, slack=None, ease=None, lead=None, style=None):
         o = self.operator
+        if style is not None:
+            o.style = style if style in o.STYLES else ""
         if slack is not None:
             o.slack = max(0.0, min(2.0, float(slack)))
         if ease is not None:
@@ -403,7 +407,7 @@ class Rig:
                 "sensed": self.speeds.sensed, "delay": round(self.speeds.delay, 2), "measuring": self.measuring,
                 "spots": [[round(v, 2) for v in p] for p in self.spots], "shot": shot,
                 "trim": [round(v, 2) for v in self.trim], "error": self.aim and round(self.aim.error, 2), "following": self.following,
-                "feel": [o.slack, o.ease, o.lead]}
+                "feel": [o.slack, o.ease, o.lead], "style": o.style}
 
     def _ray(self):
         """The direction the camera looks in, on the stage: a unit vector."""

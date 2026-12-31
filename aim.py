@@ -125,19 +125,38 @@ class Operator:
     BRAKE = 1.15             # how much harder than speeding up it may slow down or turn around
     CENTER = 0.12            # m/s: how fast it drifts back to the middle of someone who stands
     WAIT = 1.0               # seconds that they stand in one place before it does
+    FORE = 0.6               # how much of the camera's delay it brakes ahead of time
     STRIDE = 0.025           # seconds: how finely it works out the way
+    EVEN = 0.0               # seconds over which it evens out the speaker's pace, unless that really changes
+    RUSH = 0.876             # how much of the camera's delay is made up for by asking earlier
+    GAIN = 1.48              # how firmly the camera itself is corrected
+    # What is different about some styles. "glide" stays close and still moves gently. "lock" stays as
+    # close as it can, however that looks.
+    STYLES = {"glide": {"SOFT": 68.0, "SOON": 0.07, "AHEAD": 0.46, "EVEN": 0.02, "RUSH": 0.95},
+              "lock": {"PUSH": 13.9, "FIRM": 9.7, "SOFT": 112.0, "HURRY": 1.3, "GRAB": 3.88, "SOON": 0.215,
+                       "AHEAD": 0.56, "COMMIT": 1.0, "BRAKE": 1.1, "CATCH": 3.94, "RUSH": 0.96, "GAIN": 2.84}}
     CALM = 0.26              # m/s: slower than this counts as standing
 
     def __init__(self):
         self.slack = 0.25            # metres they may move before the shot does
         self.ease = 0.28              # seconds. More is calmer, and further behind
         self.lead = 0.0            # seconds that it looks ahead, or trails by if below 0
+        self.style = ""
         self.reset(None)
+
+    def __setattr__(self, name, value):
+        super().__setattr__(name, value)
+        if name == "style":
+            for k in {k for style in self.STYLES.values() for k in style}:
+                self.__dict__.pop(k, None)
+            for k, v in self.STYLES.get(value, {}).items():
+                super().__setattr__(k, v)
 
     def reset(self, spot):
         self.spot = None if spot is None else np.array(spot, float)
         self.speed, self.push = np.zeros(2), np.zeros(2)
         self.anchor, self.moving, self.rest = self.spot, False, 0.0
+        self.pace = np.zeros(2)
         self.sure, self.heading = 0.0, np.zeros(2)       # that they walk, and which way
         self.stood, self.drift, self.place = 0.0, False, None
 
@@ -146,27 +165,37 @@ class Operator:
         self.moving, self.rest = False, 0.0
         self.anchor = self.spot + self.speed * self.ease / 3
 
-    def step(self, spot, speed, age, t, armed=0.0, late=0.0):
+    def step(self, spot, speed, age, t, armed=0.0, late=0.0, slowing=0.0):
         """Where the shot should be now, given where they are. Returns (spot, speed).
 
         age: how many seconds ago they were there; t: how many have passed since the last step.
+        slowing: how much speed they are losing every second, because they are about to stop.
         late: how many seconds the camera takes to do as told.
         armed: whether they stand there with an arm out, 0 to 1. That can look like a step."""
         # In strides so small that it goes the same way however busy the computer is. One big
         # stride would shoot past, and the next one back again.
         n = max(1, math.ceil(t / self.STRIDE))
         for k in range(n):
-            self._stride(spot, speed, age - t * (n - 1 - k) / n, t / n, armed, late)
+            self._stride(spot, speed, age - t * (n - 1 - k) / n, t / n, armed, late, slowing)
         return self.spot, self.speed
 
-    def _stride(self, spot, speed, age, t, armed, late):
+    def _stride(self, spot, speed, age, t, armed, late, slowing):
         speed = np.asarray(speed, float)
         quick = float(np.hypot(*speed))
         # Whoever keeps walking one way is met where they'll be when the camera gets there.
         same = quick > 0.45 and (speed @ self.heading > 0.7 * quick * float(np.hypot(*self.heading)) or not self.heading.any())
         self.sure = min(1.0, self.sure + t / self.COMMIT) if same else 0.0
         self.heading = self.heading + (speed - self.heading) * min(1.0, t / 0.25) if same else speed * (quick > 0.45)
-        goal = np.asarray(spot, float) + speed * min(age + self.lead + late * self.AHEAD * self.sure, 0.8)
+        # Everybody's pace wobbles with every step. Only a real change should be seen in the shot.
+        new = speed - self.pace
+        self.pace = self.pace + new * (min(1.0, t / self.EVEN * (1 + (float(np.hypot(*new)) / 0.25) ** 2)) if self.EVEN else 1.0)
+        ahead = min(age + self.lead + late * self.AHEAD * self.sure, 0.8)
+        if slowing > 0.05 and quick > 0.05:          # they won't get as far as that any more
+            left = quick / slowing                   # seconds until they stand
+            soon = min(max(ahead, 0.0), left)
+            ahead = min(ahead, soon - soon * soon / (2 * left))
+            self.pace = self.pace * max(0.0, 1 - late * self.FORE / left)
+        goal = np.asarray(spot, float) + speed * ahead
         if self.spot is None:
             self.reset(goal)
         if not self.moving:
@@ -183,7 +212,7 @@ class Operator:
             if self.rest > 0.15:
                 self.settle()
             else:
-                pace = np.zeros(2) if standing else speed
+                pace = np.zeros(2) if standing else self.pace
                 # Never close in faster than it can still brake for.
                 close = min(self.GRAB * far, math.sqrt(self.PUSH * far * 0.7), self.CATCH)
                 if standing and left @ self.speed <= 0:
@@ -245,14 +274,17 @@ class Steer:
                 return tuple(p + ((q - p + 180) % 360 - 180) * k for p, q in zip(x, y))
         return self.asked[-1][1]
 
-    def steps(self, want, rates, at, t=0.0):
+    def steps(self, want, rates, at, t=0.0, rush=None, firm=None):
+        """want: angles; rates: how fast those change; at: where it points now; t: seconds since the
+        last time; rush: how much of the camera's delay to make up for by asking earlier; firm: how firmly to
+        correct."""
         out = []
         self.clock += t
         want = self._due(want)
         late = self.speeds.delay
         # On a busy computer it looks less often. Then it has to correct more carefully, too.
         self.gap = max(t, 0.9 * self.gap)
-        eager, ahead = min(self.GAIN, 0.3 / late, 0.45 / (late + self.gap)), min(0.18, max(0.0, self.RUSH * (late - 0.03)))
+        eager, ahead = min(self.GAIN if firm is None else firm, 0.3 / late, 0.45 / (late + self.gap)), min(0.18, max(0.0, (self.RUSH if rush is None else rush) * (late - 0.03)))
         # Ask for the speed it will need by the time it gets there.
         gain = [0.0, 0.0] if self.last is None or t < 0.01 else [(r - b) / t for r, b in zip(rates, self.last)]
         self.last = tuple(rates)

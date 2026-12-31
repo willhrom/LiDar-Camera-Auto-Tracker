@@ -125,11 +125,11 @@
       <button id="center" class="quiet" hidden>Undo the shift</button>
     </div>
     <div id="presets" class="choice" role="group" aria-labelledby="shotTitle">
-      <button data-feel="0.15,0.22,0.03">Tight</button><button data-feel="0.25,0.28,0">Natural</button><button data-feel="0.35,0.45,-0.08">Calm</button>
+      <button data-feel="0.08,0.2,0.01" data-style="lock">Lock</button><button data-feel="0.15,0.22,0.03">Tight</button><button data-feel="0.15,0.3,0.03" data-style="glide">Glide</button><button data-feel="0.25,0.28,0">Natural</button><button data-feel="0.35,0.45,-0.08">Calm</button>
     </div>
     <p class="help" id="feelHelp"></p>
     <details><summary>Fine-tune</summary>
-      <label>Steps that don't move the shot <output id="slackOut"></output><input type="range" id="slack" min="0" max="1.5" step="0.05"></label>
+      <label>Steps that don't move the shot <output id="slackOut"></output><input type="range" id="slack" min="0" max="1.5" step="0.01"></label>
       <label>How gently it moves <output id="easeOut"></output><input type="range" id="ease" min="0.2" max="2" step="0.01"></label>
       <label>Look ahead <output id="leadOut"></output><input type="range" id="lead" min="-0.3" max="0.5" step="0.01"></label>
       <p class="help">Lower Look ahead if the shot slides past someone who stops. Raise it if it trails behind someone walking.</p>

@@ -44,6 +44,8 @@ Click **Save a recording** at the bottom of the setup, right after it happened. 
 Downloads: what the lidar saw, the setup of the stage and where the camera pointed. There's no picture, no sound
 and no password in it.
 
+- It follows somebody else: click the right person in the picture of the stage. Whoever was on stage beside them, or
+  walks in between them and the lidar, isn't taken for them. It can still get it wrong if they swap places unseen.
 - You're not in the middle of the picture: while it follows, use the arrow keys, **Shift the shot**, or the arrows on
   the phone. If you're too far left, press left. It stays that way for that camera.
 - The shot slides past someone who stops: lower **Look ahead** under **Fine-tune**. If it trails too far behind,
@@ -124,7 +126,9 @@ If the lidar gets moved, learn the empty stage again and line up again.
   the frame far better than a 4 ft one.
 - Zoom with the buttons under **Shot**, or the + and - keys. It also works while the camera follows. The
   saved spots stay valid.
-- If the shot feels nervous, choose **Calm** under Shot. It then trails a bit more. **Tight** stays closest.
+- If the shot feels nervous, choose **Calm** under Shot. It then trails a bit more. **Lock** is the most accurate and the most restless. **Tight** is close
+  behind it. **Glide** is
+  closer than **Natural** and just as gentle.
 - Turning the camera with a Panasonic controller while it follows makes the two fight. Press the
   space bar first.
 - If the computer or the network fails while the camera is moving, the camera may keep turning until

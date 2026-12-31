@@ -82,6 +82,10 @@ class Stage:
                 t.background = tracker.Background([math.inf if v is None else v for v in s["empty"]])
             self.source, self.sharing = s.get("source", ""), s.get("sharing", False)
             self.networks.update({k: str(v) for k, v in s.get("networks", {}).items() if k in self.networks})
+            habits = [max(0.01, float(v)) for v in s.get("habits", ())]
+            if len(habits) == len(tracker.Brakes.WAYS):
+                t = self.tracker
+                t.brakes = tracker.Brakes(np.array(habits) / sum(habits))
             # Before 2.0 there was one camera, and what belongs to it stood right here.
             cameras = s.get("cameras") or [{**s, "name": "", "network": s.get("networks", {}).get("camera", "")}]
             for k, c in enumerate(cameras[:MOST]):
@@ -97,7 +101,7 @@ class Stage:
         with self.lock:
             t = self.tracker
             s = {"zone": t.zone, "ignore": t.ignore, "source": self.source, "sharing": self.sharing,
-                 "shaped": self.shaped, "networks": self.networks,
+                 "shaped": self.shaped, "habits": np.round(t.brakes.habits, 3).tolist(), "networks": self.networks,
                  "cameras": [c for c in (r.saved() for r in self.rigs) if c],
                  "empty": t.background and [None if math.isinf(v) else round(v, 3)
                                             for v in t.background.far.tolist()]}
@@ -148,6 +152,7 @@ class Stage:
     def _change_stage(self, to_practice):
         t = self.tracker
         t.zone, t.ignore, t.background, self.shaped = [list(c) for c in START], [], None, "box"
+        t.brakes, t.braking = tracker.Brakes(), None
         old, self.rigs = self.rigs, [rig.Rig(self, "Camera 1")]
         for r in old:                                # each waits for its thread, which may want our lock
             threading.Thread(target=r.close, daemon=True).start()
@@ -409,8 +414,8 @@ class Stage:
     def center(self, cam=0):
         self._rig(cam).center()
 
-    def feel(self, slack=None, ease=None, lead=None, cam=0):
-        self._rig(cam).feel(slack, ease, lead)
+    def feel(self, slack=None, ease=None, lead=None, style=None, cam=0):
+        self._rig(cam).feel(slack, ease, lead, style)
 
     @property
     def following(self):
@@ -443,7 +448,7 @@ class Stage:
             data = {"format": 2, "zone": t.zone, "ignore": t.ignore, "now": now,
                     "empty": t.background and [None if math.isinf(v) else round(v, 3) for v in t.background.far.tolist()],
                     "cameras": [{"aim": r.aim and r.aim.save(), "speeds": r.speeds.save(),
-                                 "feel": [r.operator.slack, r.operator.ease, r.operator.lead],
+                                 "feel": [r.operator.slack, r.operator.ease, r.operator.lead], "style": r.operator.style,
                                  "driven": [list(d) for d in r.driven]} for r in self.rigs],
                     "turns": [[round(a, 3), round(b, 3), base64.b64encode(p).decode()] for a, b, p in self.kept]}
         place = os.path.join(os.path.expanduser("~"), "Downloads")
@@ -481,7 +486,9 @@ class Stage:
         with self.lock:
             now, t, s = time.monotonic(), self.tracker, self.lidar
             xy = tracker.to_xy(self.turn) if len(self.turn) else np.empty((0, 2))
-            lost = t.target is not None and t.lost_since is not None
+            p = t.followed
+            veiled = p is not None and p.when - p.last > 0.3 and p.when - p.veiled < 0.5
+            lost = t.target is not None and t.lost_since is not None and not veiled
             wait = None
             if self.learning is not None:
                 wait = {"in": max(0, math.ceil(self.learn_from - now)), "part": len(self.learning) / 50}
@@ -500,7 +507,7 @@ class Stage:
                             "vx": round(float(p.x[2]), 2), "vy": round(float(p.x[3]), 2),
                             "hidden": now - p.last > 0.5, "target": p.number == t.target}
                            for p in t.people if p.sure],
-                "lost": lost, "learned": t.background is not None, "learning": wait,
+                "lost": lost, "veiled": veiled, "learned": t.background is not None, "learning": wait,
                 "moved": self.moved > 0.25, "zone": t.zone, "ignore": t.ignore,
                 "shape": self.shaped, "walk": None if self.walked is None else {
                     "path": np.round(self.walked, 2).tolist(), "closed": self.closed},
@@ -508,6 +515,8 @@ class Stage:
                 "note": self.note, "warn": self.warn}
 
     def close(self):
+        if self.tracker.brakes.stops:                # how they stop is worth remembering
+            self.save()
         self.closing.set()
         closers = [threading.Thread(target=r.close) for r in self.rigs]      # all cameras stop at once
         for t in closers:

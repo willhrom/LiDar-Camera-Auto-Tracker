@@ -29,7 +29,10 @@ WALLS = [((-5.4, -0.2), (-5.4, 6.8)), ((-5.4, 6.8), (5.4, 6.8)), ((5.4, 6.8), (5
 class Walk:
     """A path through places: (x, y, metres a second to get there, seconds to stay)."""
 
+    abrupt = None            # seconds in which they stop. None: now this way, now that
+
     def __init__(self, start, legs, sway=0.05, seed=0, begin=0.0):
+        habit = np.random.default_rng(seed + 1)
         self.parts, at, t = [], np.array(start, float), begin
         self.sway, self.phase = sway, np.random.default_rng(seed).uniform(0, 6, 4)
         self.begin = begin
@@ -37,8 +40,8 @@ class Walk:
             to = np.array([x, y], float)
             far = np.hypot(*(to - at))
             if far > 0.01:
-                # Gets going and stops within about half a second, like people do.
-                ramp = min(0.5, far / speed)
+                # Gets going and stops within about half a second, one more abruptly than the other.
+                ramp = min(self.abrupt or habit.uniform(0.3, 0.9), far / speed)
                 took = far / speed + ramp
                 self.parts.append((t, took, ramp, at, to))
                 t += took
